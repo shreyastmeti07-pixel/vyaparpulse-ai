@@ -29,7 +29,7 @@ def hash_password(password: str) -> str:
 
 
 # ==============================================================================
-# 2. REAL SMS OTP GATEWAY DISPATCHER (2Factor.in AUTOGEN2 Pre-Approved DLT SMS)
+# 2. REAL OTP GATEWAY DISPATCHER (2Factor.in AUTOGEN2)
 # ==============================================================================
 def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
     tf_key = os.getenv("TWOFACTOR_API_KEY", "").strip()
@@ -37,7 +37,6 @@ def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
         return None
 
     try:
-        # 1. Try 2Factor AUTOGEN2 (Direct Text SMS OTP)
         url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/AUTOGEN2"
         resp = requests.get(url, timeout=8)
         data = resp.json()
@@ -45,9 +44,10 @@ def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
         if resp.status_code == 200 and data.get("Status") == "Success" and data.get("OTP"):
             return str(data["OTP"]).strip()
     except Exception as e:
-        print("2Factor SMS Error:", e)
+        print("2Factor OTP Error:", e)
 
     return None
+
 
 # ==============================================================================
 # 3. RELATIONAL DATABASE MODELS
@@ -220,7 +220,7 @@ class AIChatRequest(BaseModel):
 
 
 # ==============================================================================
-# 6. AUTHENTICATION & 2FACTOR.IN SMS OTP ENDPOINTS
+# 6. AUTHENTICATION & 2FACTOR.IN OTP ENDPOINTS
 # ==============================================================================
 @app.get("/")
 def serve_frontend():
@@ -249,11 +249,376 @@ def send_otp(payload: OTPRequest, db: Session = Depends(get_db)):
         return {
             "status": "sent",
             "mode": "real_sms",
-            "message": f"Real text SMS OTP sent to +91-{mobile} via 2Factor.in.",
+            "message": f"Real 6-digit OTP dispatched to +91-{mobile} via 2Factor.in.",
         }
     return {
         "status": "sent",
         "mode": "demo_fallback",
         "demo_otp": otp_code,
-        "message": f"SMS gateway fallback active. Use Demo OTP: {otp_code}",
+        "message": f"Gateway fallback active. Use Demo OTP: {otp_code}",
     }
+
+
+@app.post("/api/auth/register")
+def register_owner(payload: RegisterRequest, db: Session = Depends(get_db)):
+    mobile = payload.mobile.strip()
+    otp_record = (
+        db.query(OTPVerification)
+        .filter(OTPVerification.mobile == mobile, OTPVerification.otp_code == payload.otp.strip())
+        .first()
+    )
+    if not otp_record or otp_record.expires_at < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="Invalid or expired 6-digit OTP.")
+
+    if db.query(Owner).filter(Owner.mobile == mobile).first():
+        raise HTTPException(status_code=400, detail="Account already exists for this mobile number.")
+
+    owner = Owner(
+        owner_name=payload.owner_name.strip(),
+        business_name=payload.business_name.strip(),
+        business_type=payload.business_type.strip(),
+        mobile=mobile,
+        password_hash=hash_password(payload.password),
+    )
+    db.add(owner)
+    db.commit()
+    db.refresh(owner)
+
+    db.delete(otp_record)
+    db.commit()
+
+    seed_owner_inventory(db, owner.id, owner.business_type)
+
+    return {
+        "status": "success",
+        "owner": {
+            "id": owner.id,
+            "owner_name": owner.owner_name,
+            "business_name": owner.business_name,
+            "business_type": owner.business_type,
+            "mobile": owner.mobile,
+        },
+    }
+
+
+@app.post("/api/auth/login")
+def login_owner(payload: LoginRequest, db: Session = Depends(get_db)):
+    owner = db.query(Owner).filter(Owner.mobile == payload.mobile.strip()).first()
+    if not owner or owner.password_hash != hash_password(payload.password):
+        raise HTTPException(status_code=401, detail="Invalid mobile number or password.")
+
+    return {
+        "status": "success",
+        "owner": {
+            "id": owner.id,
+            "owner_name": owner.owner_name,
+            "business_name": owner.business_name,
+            "business_type": owner.business_type,
+            "mobile": owner.mobile,
+        },
+    }
+
+
+@app.post("/api/auth/demo-login")
+def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
+    btype = payload.business_type if payload.business_type in STARTER_CATALOGS else "Supermart"
+    demo_mobile_map = {
+        "Hotel / Cafe": "9000000001",
+        "Supermart": "9000000002",
+        "General Store": "9000000003",
+    }
+    mobile = demo_mobile_map[btype]
+    owner = db.query(Owner).filter(Owner.mobile == mobile).first()
+
+    if not owner:
+        owner = Owner(
+            owner_name="Demo Shop Owner",
+            business_name=f"VyaparPlus Demo {btype}",
+            business_type=btype,
+            mobile=mobile,
+            password_hash=hash_password("demo1234"),
+        )
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
+        seed_owner_inventory(db, owner.id, btype)
+
+    return {
+        "status": "success",
+        "owner": {
+            "id": owner.id,
+            "owner_name": owner.owner_name,
+            "business_name": owner.business_name,
+            "business_type": owner.business_type,
+            "mobile": owner.mobile,
+        },
+    }
+
+
+# ==============================================================================
+# 7. INVENTORY, PYTORCH LSTM FORECASTING & GST POS ENDPOINTS
+# ==============================================================================
+@app.get("/api/dashboard/{owner_id}")
+def get_dashboard(owner_id: int, db: Session = Depends(get_db)):
+    owner = db.query(Owner).filter(Owner.id == owner_id).first()
+    if not owner:
+        raise HTTPException(status_code=404, detail="Shop owner not found.")
+
+    products = db.query(Product).filter(Product.owner_id == owner_id).all()
+    invoices = (
+        db.query(Invoice)
+        .filter(Invoice.owner_id == owner_id)
+        .order_by(Invoice.created_at.desc())
+        .all()
+    )
+
+    enriched_products = []
+    stockout_warnings = 0
+    total_inventory_value = 0.0
+
+    for p in products:
+        history = [float(x) for x in p.sales_history.split(",") if x.strip()]
+        if len(history) < 7:
+            history = ([5.0] * (7 - len(history))) + history
+
+        forecast = lstm_forecaster.predict_item_demand(
+            product_id=p.id,
+            history=history[-7:],
+            current_stock=p.stock_qty,
+        )
+
+        is_low = p.stock_qty <= p.reorder_level or forecast["days_until_stockout"] <= 2.0
+        if is_low:
+            stockout_warnings += 1
+
+        total_inventory_value += round(p.price * p.stock_qty, 2)
+
+        enriched_products.append({
+            "id": p.id,
+            "name": p.name,
+            "category": p.category,
+            "unit": p.unit,
+            "price": p.price,
+            "gst_rate": p.gst_rate,
+            "stock_qty": p.stock_qty,
+            "reorder_level": p.reorder_level,
+            "sales_history": history[-7:],
+            "predicted_tomorrow": forecast["predicted_tomorrow"],
+            "days_until_stockout": forecast["days_until_stockout"],
+            "recommended_reorder": forecast["recommended_reorder"],
+            "confidence_pct": forecast["confidence_pct"],
+            "status": "Critical / Low" if is_low else "Healthy",
+        })
+
+    total_revenue = round(sum(inv.grand_total for inv in invoices), 2)
+    total_gst_collected = round(sum(inv.cgst + inv.sgst for inv in invoices), 2)
+
+    invoice_list = [
+        {
+            "id": inv.id,
+            "invoice_no": inv.invoice_no,
+            "customer_name": inv.customer_name,
+            "customer_mobile": inv.customer_mobile,
+            "payment_mode": inv.payment_mode,
+            "subtotal": inv.subtotal,
+            "cgst": inv.cgst,
+            "sgst": inv.sgst,
+            "grand_total": inv.grand_total,
+            "items_summary": inv.items_summary,
+            "created_at": inv.created_at.strftime("%d %b %Y, %I:%M %p"),
+        }
+        for inv in invoices
+    ]
+
+    return {
+        "owner": {
+            "id": owner.id,
+            "owner_name": owner.owner_name,
+            "business_name": owner.business_name,
+            "business_type": owner.business_type,
+            "mobile": owner.mobile,
+        },
+        "kpis": {
+            "total_revenue": total_revenue,
+            "total_gst_collected": total_gst_collected,
+            "invoice_count": len(invoices),
+            "inventory_value": round(total_inventory_value, 2),
+            "total_skus": len(products),
+            "stockout_warnings": stockout_warnings,
+        },
+        "products": enriched_products,
+        "invoices": invoice_list,
+    }
+
+
+@app.post("/api/products")
+def add_product(payload: ProductCreate, db: Session = Depends(get_db)):
+    product = Product(
+        owner_id=payload.owner_id,
+        name=payload.name.strip(),
+        category=payload.category.strip() or "General",
+        unit=payload.unit.strip() or "Unit",
+        price=payload.price,
+        gst_rate=payload.gst_rate,
+        stock_qty=payload.stock_qty,
+        reorder_level=payload.reorder_level,
+        sales_history="4,5,6,5,7,6,7",
+    )
+    db.add(product)
+    db.commit()
+    db.refresh(product)
+    return {"status": "created", "product_id": product.id}
+
+
+@app.post("/api/products/{product_id}/restock")
+def restock_product(product_id: int, payload: RestockRequest, db: Session = Depends(get_db)):
+    product = db.query(Product).filter(Product.id == product_id).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found.")
+    product.stock_qty += payload.add_qty
+    db.commit()
+    return {"status": "restocked", "new_stock": product.stock_qty}
+
+
+@app.post("/api/invoices")
+def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Add at least one item to generate a GST bill.")
+
+    subtotal = 0.0
+    total_gst = 0.0
+    summary_parts = []
+
+    for item in payload.items:
+        product = db.query(Product).filter(Product.id == item.product_id).first()
+        if not product:
+            raise HTTPException(status_code=404, detail=f"Product ID {item.product_id} not found.")
+        if product.stock_qty < item.qty:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for {product.name} (Available: {product.stock_qty}).",
+            )
+
+        line_base = round(product.price * item.qty, 2)
+        line_gst = round(line_base * (product.gst_rate / 100.0), 2)
+        subtotal += line_base
+        total_gst += line_gst
+
+        product.stock_qty -= item.qty
+        hist = [float(x) for x in product.sales_history.split(",") if x.strip()]
+        hist.append(float(item.qty))
+        product.sales_history = ",".join(str(round(x, 1)) for x in hist[-7:])
+
+        summary_parts.append(f"{product.name} × {item.qty}")
+
+    cgst = round(total_gst / 2.0, 2)
+    sgst = round(total_gst / 2.0, 2)
+    grand_total = round(subtotal + cgst + sgst, 2)
+    invoice_no = f"VP-{datetime.utcnow().strftime('%y%m%d')}-{random.randint(1000, 9999)}"
+
+    invoice = Invoice(
+        invoice_no=invoice_no,
+        owner_id=payload.owner_id,
+        customer_name=payload.customer_name.strip() or "Walk-in Customer",
+        customer_mobile=payload.customer_mobile.strip(),
+        payment_mode=payload.payment_mode,
+        subtotal=round(subtotal, 2),
+        cgst=cgst,
+        sgst=sgst,
+        grand_total=grand_total,
+        items_summary=", ".join(summary_parts),
+    )
+    db.add(invoice)
+    db.commit()
+    db.refresh(invoice)
+
+    return {
+        "status": "billed",
+        "invoice": {
+            "invoice_no": invoice.invoice_no,
+            "customer_name": invoice.customer_name,
+            "payment_mode": invoice.payment_mode,
+            "subtotal": invoice.subtotal,
+            "cgst": invoice.cgst,
+            "sgst": invoice.sgst,
+            "grand_total": invoice.grand_total,
+            "items_summary": invoice.items_summary,
+            "created_at": invoice.created_at.strftime("%d %b %Y, %I:%M %p"),
+        },
+    }
+
+
+# ==============================================================================
+# 8. HYBRID LLM + PYTORCH LSTM COPILOT ENDPOINT (Groq GPT-OSS-120B)
+# ==============================================================================
+@app.post("/api/ai/chat")
+def ask_shop_llm(payload: AIChatRequest, db: Session = Depends(get_db)):
+    dash = get_dashboard(payload.owner_id, db)
+    owner = dash["owner"]
+    kpis = dash["kpis"]
+    products = dash["products"]
+
+    item_lines = "\n".join(
+        f"- {p['name']} ({p['category']}): Stock={p['stock_qty']} {p['unit']}, Price=₹{p['price']}, "
+        f"GST={p['gst_rate']}%, LSTM Tomorrow Demand={p['predicted_tomorrow']} {p['unit']}, "
+        f"Days Left={p['days_until_stockout']}d, Reorder Rec=+{p['recommended_reorder']} {p['unit']}"
+        for p in products
+    )
+
+    shop_context = (
+        f"Shop Name: {owner['business_name']} ({owner['business_type']})\n"
+        f"Total Revenue: ₹{kpis['total_revenue']} across {kpis['invoice_count']} GST bills | "
+        f"Inventory Value: ₹{kpis['inventory_value']} | Low Stock Alerts: {kpis['stockout_warnings']}\n"
+        f"Live Inventory & PyTorch LSTM Forecast Matrix:\n{item_lines}"
+    )
+
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if api_key:
+        try:
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "openai/gpt-oss-120b",
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                "You are VyaparPlus Pro AI Copilot, a smart retail assistant for Indian shop owners and workers. "
+                                "Answer the user's specific question directly in clear bullet points using ₹ (INR) and the live shop data below.\n\n"
+                                + shop_context
+                            ),
+                        },
+                        {"role": "user", "content": payload.message},
+                    ],
+                    "temperature": 0.4,
+                    "max_tokens": 400,
+                },
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                reply = resp.json()["choices"][0]["message"]["content"].strip()
+                return {"reply": reply, "engine": "Groq GPT-OSS-120B LLM + PyTorch LSTM"}
+            else:
+                print("Groq API Error:", resp.status_code, resp.text)
+        except Exception as e:
+            print("Groq Exception:", e)
+
+    low_items = [p for p in products if p["status"] != "Healthy"]
+    low_summary = (
+        "\n".join(
+            f"• **{p['name']}**: Only {p['stock_qty']} {p['unit']} left (~{p['days_until_stockout']}d). "
+            f"PyTorch LSTM predicts {p['predicted_tomorrow']} {p['unit']} tomorrow — reorder +{p['recommended_reorder']} {p['unit']}."
+            for p in low_items
+        )
+        if low_items
+        else "• All items currently have healthy stock levels."
+    )
+    fallback_reply = (
+        f"Here is your live status for **{owner['business_name']}** (Revenue: ₹{kpis['total_revenue']}):\n\n"
+        f"{low_summary}"
+    )
+    return {"reply": fallback_reply, "engine": "VyaparPlus Local AI Fallback"}
