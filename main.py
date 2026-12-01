@@ -35,14 +35,14 @@ def dispatch_real_sms(mobile: str, otp_code: str) -> bool:
     tf_key = os.getenv("TWOFACTOR_API_KEY", "").strip()
     if tf_key:
         try:
-            # Uses 2Factor's pre-approved OTP1 template so Indian carriers don't block it
-            url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/{otp_code}/OTP1"
+            # Uses 2Factor Voice OTP (bypasses DLT SMS block on trial accounts & works on DND)
+            url = f"https://2factor.in/API/V1/{tf_key}/VOICE/+91{mobile}/{otp_code}"
             resp = requests.get(url, timeout=8)
-            print("2Factor Response:", resp.status_code, resp.text)
+            print("2Factor Voice OTP Response:", resp.status_code, resp.text)
             if resp.status_code == 200 and resp.json().get("Status") == "Success":
                 return True
         except Exception as e:
-            print("2Factor SMS Error:", e)
+            print("2Factor Error:", e)
     return False
     api_key = os.getenv("FAST2SMS_API_KEY", "").strip()
     if api_key:
