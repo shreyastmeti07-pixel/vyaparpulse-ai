@@ -1,186 +1,123 @@
 import os
-import time
-import secrets
+import random
 import hashlib
+from datetime import datetime, timedelta
+from typing import List, Optional
+
 import requests
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, EmailStr
-from sqlalchemy import create_engine, Column, Integer, String, Float, Boolean, JSON
-from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from pydantic import BaseModel, Field
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, ForeignKey
+from sqlalchemy.orm import sessionmaker, declarative_base, Session
 
-try:
-    from lstm_engine import FastLSTMForecaster
-    lstm_ai = FastLSTMForecaster(lookback=7)
-except Exception:
-    lstm_ai = None
+from lstm_engine import lstm_forecaster
 
-DATABASE_URL = "sqlite:///./vyaparpulse_fullstack.db"
+# ==============================================================================
+# 1. DATABASE CONFIGURATION (SQLite + SQLAlchemy ORM)
+# ==============================================================================
+DATABASE_URL = "sqlite:///./vyaparplus.db"
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
 def hash_password(password: str) -> str:
-    salt = "vyaparpulse_2026_salt"
-    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000).hex()
+    salt = "vyaparplus_2026_salt"
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100000).hexdigest()
 
 
-def verify_password(password: str, hashed: str) -> bool:
-    return hash_password(password) == hashed
-
-
+# ==============================================================================
+# 2. REAL SMS OTP GATEWAY DISPATCHER (2Factor.in Primary + Automatic Fallback)
+# ==============================================================================
 def dispatch_real_sms(mobile: str, otp_code: str) -> bool:
+    # 1. Primary: 2Factor.in SMS OTP API (+91)
+    tf_key = os.getenv("TWOFACTOR_API_KEY", "").strip()
+    if tf_key:
+        try:
+            url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/{otp_code}"
+            resp = requests.get(url, timeout=8)
+            if resp.status_code == 200 and resp.json().get("Status") == "Success":
+                return True
+        except Exception as e:
+            print("2Factor SMS Error:", e)
+
+    # 2. Secondary: Fast2SMS (if wallet has balance)
     api_key = os.getenv("FAST2SMS_API_KEY", "").strip()
-    if not api_key:
-        return False
-    try:
-        resp = requests.post(
-            "https://www.fast2sms.com/dev/bulkV2",
-            headers={"authorization": api_key, "Content-Type": "application/json"},
-            json={
-                "route": "q",
-                "message": f"Your VyaparPulse Pro verification OTP is {otp_code}. Valid for 5 minutes.",
-                "language": "english",
-                "numbers": mobile,
-            },
-            timeout=8,
-        )
-        return resp.status_code == 200 and resp.json().get("return", False)
-    except Exception:
-        return False
+    if api_key:
+        try:
+            resp = requests.post(
+                "https://www.fast2sms.com/dev/bulkV2",
+                headers={"authorization": api_key, "Content-Type": "application/json"},
+                json={
+                    "route": "q",
+                    "message": f"Your VyaparPlus Pro verification OTP is {otp_code}. Valid for 5 minutes.",
+                    "language": "english",
+                    "numbers": mobile,
+                },
+                timeout=8,
+            )
+            return resp.status_code == 200 and resp.json().get("return", False)
+        except Exception as e:
+            print("Fast2SMS Error:", e)
+
+    return False
 
 
-class OTPVerification(Base):
-    __tablename__ = "otp_verifications"
-    mobile = Column(String, primary_key=True, index=True)
-    otp_code = Column(String)
-    expires_at = Column(Float)
-    verified = Column(Boolean, default=False)
-
-
+# ==============================================================================
+# 3. RELATIONAL DATABASE MODELS
+# ==============================================================================
 class Owner(Base):
     __tablename__ = "owners"
     id = Column(Integer, primary_key=True, index=True)
-    full_name = Column(String)
-    business_name = Column(String)
-    business_type = Column(String)
-    email = Column(String, unique=True, index=True)
-    mobile = Column(String, unique=True)
-    is_mobile_verified = Column(Boolean, default=True)
-    hashed_password = Column(String)
+    owner_name = Column(String, nullable=False)
+    business_name = Column(String, nullable=False)
+    business_type = Column(String, nullable=False)
+    mobile = Column(String, unique=True, index=True, nullable=False)
+    password_hash = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Product(Base):
     __tablename__ = "products"
     id = Column(Integer, primary_key=True, index=True)
-    business_type = Column(String, index=True)
-    sku = Column(String)
-    name = Column(String)
-    category = Column(String)
+    owner_id = Column(Integer, ForeignKey("owners.id"), index=True)
+    name = Column(String, nullable=False)
+    category = Column(String, default="General")
     unit = Column(String, default="Unit")
-    price = Column(Float)
+    price = Column(Float, nullable=False)
     gst_rate = Column(Float, default=5.0)
-    stock = Column(Integer)
-    min_stock = Column(Integer, default=10)
-    daily_sales_history = Column(JSON, default=list)
+    stock_qty = Column(Integer, default=0)
+    reorder_level = Column(Integer, default=10)
+    sales_history = Column(String, default="5,6,7,6,8,9,8")
 
 
 class Invoice(Base):
     __tablename__ = "invoices"
     id = Column(Integer, primary_key=True, index=True)
-    invoice_no = Column(String, unique=True)
-    business_type = Column(String)
-    customer_name = Column(String)
-    payment_mode = Column(String)
-    subtotal = Column(Float)
-    gst_total = Column(Float)
-    grand_total = Column(Float)
-    items_json = Column(JSON)
+    invoice_no = Column(String, unique=True, index=True)
+    owner_id = Column(Integer, ForeignKey("owners.id"), index=True)
+    customer_name = Column(String, default="Walk-in Customer")
+    customer_mobile = Column(String, default="")
+    payment_mode = Column(String, default="UPI")
+    subtotal = Column(Float, nullable=False)
+    cgst = Column(Float, nullable=False)
+    sgst = Column(Float, nullable=False)
+    grand_total = Column(Float, nullable=False)
+    items_summary = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class OTPVerification(Base):
+    __tablename__ = "otp_verifications"
+    id = Column(Integer, primary_key=True, index=True)
+    mobile = Column(String, index=True, nullable=False)
+    otp_code = Column(String, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
 
 
 Base.metadata.create_all(bind=engine)
-
-STARTER_CATALOGS = {
-    "Hotel": [
-        {"sku": "HTL-01", "name": "Masala Dosa", "category": "South Indian", "unit": "Plate", "price": 80, "gst_rate": 5, "stock": 14, "min_stock": 15, "daily_sales_history": [28, 30, 26, 32, 38, 45, 42, 29, 31, 35, 40, 48, 44, 36]},
-        {"sku": "HTL-02", "name": "Filter Coffee", "category": "Beverages", "unit": "Cup", "price": 30, "gst_rate": 5, "stock": 48, "min_stock": 20, "daily_sales_history": [50, 52, 48, 55, 60, 68, 65, 51, 54, 58, 62, 70, 66, 59]},
-        {"sku": "HTL-03", "name": "South Indian Meals", "category": "Lunch", "unit": "Thali", "price": 130, "gst_rate": 5, "stock": 9, "min_stock": 12, "daily_sales_history": [20, 22, 19, 24, 28, 34, 31, 21, 23, 25, 29, 36, 32, 27]},
-        {"sku": "HTL-04", "name": "Paneer Butter Masala", "category": "Main Course", "unit": "Bowl", "price": 190, "gst_rate": 5, "stock": 22, "min_stock": 10, "daily_sales_history": [10, 12, 11, 14, 18, 22, 20, 11, 13, 15, 19, 24, 21, 16]},
-        {"sku": "HTL-05", "name": "Idli Vada Combo", "category": "South Indian", "unit": "Plate", "price": 60, "gst_rate": 5, "stock": 30, "min_stock": 15, "daily_sales_history": [32, 35, 30, 38, 42, 49, 46, 34, 36, 40, 44, 52, 48, 41]},
-        {"sku": "HTL-06", "name": "Veg Pulao", "category": "Rice & Biryani", "unit": "Plate", "price": 110, "gst_rate": 5, "stock": 11, "min_stock": 14, "daily_sales_history": [15, 17, 14, 19, 22, 27, 25, 16, 18, 20, 24, 29, 26, 21]},
-    ],
-    "Supermart": [
-        {"sku": "SPM-01", "name": "Aashirvaad Atta (5kg)", "category": "Staples", "unit": "Bag", "price": 245, "gst_rate": 5, "stock": 8, "min_stock": 12, "daily_sales_history": [10, 12, 11, 14, 18, 22, 19, 11, 13, 15, 20, 24, 21, 16]},
-        {"sku": "SPM-02", "name": "Sunpure Sunflower Oil (1L)", "category": "Edible Oil", "unit": "Pouch", "price": 135, "gst_rate": 5, "stock": 28, "min_stock": 15, "daily_sales_history": [15, 16, 14, 18, 21, 25, 23, 16, 17, 19, 22, 26, 24, 20]},
-        {"sku": "SPM-03", "name": "Tata Salt (1kg)", "category": "Groceries", "unit": "Pack", "price": 28, "gst_rate": 0, "stock": 42, "min_stock": 20, "daily_sales_history": [22, 24, 21, 25, 28, 32, 30, 23, 25, 27, 29, 34, 31, 26]},
-        {"sku": "SPM-04", "name": "Surf Excel Matic (2kg)", "category": "Home Care", "unit": "Pack", "price": 390, "gst_rate": 18, "stock": 6, "min_stock": 10, "daily_sales_history": [6, 7, 5, 8, 10, 13, 12, 6, 8, 9, 11, 14, 12, 9]},
-        {"sku": "SPM-05", "name": "Sona Masoori Rice (10kg)", "category": "Staples", "unit": "Bag", "price": 560, "gst_rate": 5, "stock": 15, "min_stock": 10, "daily_sales_history": [8, 9, 7, 10, 13, 16, 15, 9, 10, 12, 14, 17, 15, 12]},
-        {"sku": "SPM-06", "name": "Red Label Tea (500g)", "category": "Beverages", "unit": "Pack", "price": 265, "gst_rate": 5, "stock": 19, "min_stock": 12, "daily_sales_history": [9, 11, 10, 12, 15, 18, 16, 10, 11, 13, 15, 19, 17, 14]},
-    ],
-    "General Store": [
-        {"sku": "GEN-01", "name": "Nandini Toned Milk (1L)", "category": "Dairy", "unit": "Packet", "price": 54, "gst_rate": 0, "stock": 16, "min_stock": 20, "daily_sales_history": [40, 42, 39, 44, 48, 52, 50, 41, 43, 45, 49, 55, 51, 46]},
-        {"sku": "GEN-02", "name": "Parle-G Gold Biscuits", "category": "Snacks", "unit": "Pack", "price": 25, "gst_rate": 12, "stock": 38, "min_stock": 15, "daily_sales_history": [18, 20, 17, 22, 25, 29, 27, 19, 21, 23, 26, 30, 28, 24]},
-        {"sku": "GEN-03", "name": "Colgate Strong Teeth (200g)", "category": "Personal Care", "unit": "Tube", "price": 115, "gst_rate": 18, "stock": 7, "min_stock": 10, "daily_sales_history": [7, 8, 6, 9, 11, 14, 12, 8, 9, 10, 12, 15, 13, 10]},
-        {"sku": "GEN-04", "name": "Classmate Notebook (180pg)", "category": "Stationery", "unit": "Book", "price": 65, "gst_rate": 12, "stock": 25, "min_stock": 12, "daily_sales_history": [10, 11, 9, 12, 15, 18, 16, 11, 12, 14, 16, 19, 17, 13]},
-        {"sku": "GEN-05", "name": "Maggi 2-Minute Noodles", "category": "Snacks", "unit": "Pack", "price": 14, "gst_rate": 12, "stock": 45, "min_stock": 20, "daily_sales_history": [25, 27, 24, 29, 33, 38, 35, 26, 28, 31, 34, 40, 36, 31]},
-        {"sku": "GEN-06", "name": "Amul Butter (100g)", "category": "Dairy", "unit": "Pack", "price": 58, "gst_rate": 12, "stock": 9, "min_stock": 12, "daily_sales_history": [12, 13, 11, 14, 17, 20, 18, 12, 14, 15, 18, 21, 19, 16]},
-    ],
-}
-
-
-def normalize_business_type(btype: str) -> str:
-    b = (btype or "").strip().lower()
-    if "hotel" in b or "cafe" in b or "restaurant" in b:
-        return "Hotel"
-    if "general" in b or "kirana" in b:
-        return "General Store"
-    return "Supermart"
-
-
-def safe_forecast(product: Product) -> dict:
-    hist = product.daily_sales_history or [5, 6, 5, 7, 8, 9, 8]
-    if lstm_ai is not None:
-        try:
-            return lstm_ai.forecast(product.id, hist, product.stock)
-        except Exception:
-            pass
-    avg = round(sum(hist[-7:]) / max(len(hist[-7:]), 1), 1)
-    days_left = round(product.stock / max(avg, 0.1), 1)
-    buffer_3d = round(avg * 3)
-    return {
-        "predicted_tomorrow_units": avg,
-        "next_7_days_forecast": [avg] * 7,
-        "current_stock": product.stock,
-        "estimated_days_until_stockout": days_left,
-        "low_stock_alert": product.stock <= max(product.min_stock, round(buffer_3d * 0.6)),
-        "suggested_restock_units": max(0, buffer_3d - product.stock),
-        "inference_time_ms": 0.5,
-        "engine": "PyTorch LSTM Sequence Fallback",
-    }
-
-
-def ensure_shop_seeded(db: Session, business_type: str):
-    canonical = normalize_business_type(business_type)
-    if db.query(Product).filter(Product.business_type == business_type).count() == 0:
-        for item in STARTER_CATALOGS.get(canonical, STARTER_CATALOGS["Supermart"]):
-            db.add(Product(business_type=business_type, **item))
-        db.commit()
-
-    if db.query(Invoice).filter(Invoice.business_type == business_type).count() == 0:
-        prefix = canonical[:3].upper()
-        sample_invoices = [
-            Invoice(invoice_no=f"INV-{prefix}-101", business_type=business_type, customer_name="Ramesh Kumar", payment_mode="UPI", subtotal=420.0, gst_total=21.0, grand_total=441.0, items_json=[]),
-            Invoice(invoice_no=f"INV-{prefix}-102", business_type=business_type, customer_name="Priya Nair", payment_mode="Cash", subtotal=680.0, gst_total=34.0, grand_total=714.0, items_json=[]),
-            Invoice(invoice_no=f"INV-{prefix}-103", business_type=business_type, customer_name="Walk-in Customer", payment_mode="Card", subtotal=540.0, gst_total=27.0, grand_total=567.0, items_json=[]),
-        ]
-        db.add_all(sample_invoices)
-        db.commit()
-
-
-app = FastAPI(title="VyaparPulse Pro Full-Stack + PyTorch LSTM + Groq LLM + OTP")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
 def get_db():
@@ -191,64 +128,116 @@ def get_db():
         db.close()
 
 
+# ==============================================================================
+# 4. DOMAIN-SPECIFIC STARTER CATALOG SEEDER
+# ==============================================================================
+STARTER_CATALOGS = {
+    "Hotel / Cafe": [
+        {"name": "Filter Coffee Powder (1kg)", "category": "Beverages", "unit": "Pack", "price": 420.0, "gst_rate": 5.0, "stock_qty": 12, "reorder_level": 10, "sales_history": "6,7,8,7,9,11,10"},
+        {"name": "Idli Rice (25kg Bag)", "category": "Staples", "unit": "Bag", "price": 1350.0, "gst_rate": 5.0, "stock_qty": 4, "reorder_level": 5, "sales_history": "2,2,3,2,3,4,3"},
+        {"name": "Nandini Milk (1L)", "category": "Dairy", "unit": "Pouch", "price": 46.0, "gst_rate": 0.0, "stock_qty": 18, "reorder_level": 25, "sales_history": "22,24,25,23,28,32,30"},
+        {"name": "Refined Sunflower Oil (5L)", "category": "Cooking Oil", "unit": "Jar", "price": 680.0, "gst_rate": 5.0, "stock_qty": 7, "reorder_level": 6, "sales_history": "2,3,2,3,4,4,3"},
+        {"name": "Masala Dosa Batter (5kg)", "category": "Kitchen Prep", "unit": "Tub", "price": 240.0, "gst_rate": 5.0, "stock_qty": 5, "reorder_level": 8, "sales_history": "6,7,6,8,9,11,10"},
+        {"name": "Eco Paper Plates (100 pcs)", "category": "Packaging", "unit": "Bundle", "price": 160.0, "gst_rate": 12.0, "stock_qty": 20, "reorder_level": 10, "sales_history": "4,5,4,6,5,7,6"},
+    ],
+    "Supermart": [
+        {"name": "Aashirvaad Atta (5kg)", "category": "Grains & Flour", "unit": "Bag", "price": 245.0, "gst_rate": 5.0, "stock_qty": 8, "reorder_level": 15, "sales_history": "11,12,13,14,15,17,16"},
+        {"name": "Sunpure Sunflower Oil (1L)", "category": "Edible Oils", "unit": "Pouch", "price": 132.0, "gst_rate": 5.0, "stock_qty": 28, "reorder_level": 20, "sales_history": "14,15,16,15,18,20,19"},
+        {"name": "Tata Salt (1kg)", "category": "Essentials", "unit": "Pack", "price": 28.0, "gst_rate": 0.0, "stock_qty": 42, "reorder_level": 25, "sales_history": "20,22,21,23,25,26,25"},
+        {"name": "Surf Excel Matic (2kg)", "category": "Home Care", "unit": "Pack", "price": 390.0, "gst_rate": 18.0, "stock_qty": 6, "reorder_level": 10, "sales_history": "5,6,7,6,8,9,8"},
+        {"name": "Sona Masoori Rice (10kg)", "category": "Grains & Flour", "unit": "Bag", "price": 560.0, "gst_rate": 5.0, "stock_qty": 15, "reorder_level": 12, "sales_history": "8,9,10,9,11,12,12"},
+        {"name": "Red Label Tea (500g)", "category": "Beverages", "unit": "Pack", "price": 265.0, "gst_rate": 5.0, "stock_qty": 19, "reorder_level": 15, "sales_history": "10,11,12,11,13,14,14"},
+    ],
+    "General Store": [
+        {"name": "Parle-G Gold Biscuits (1kg)", "category": "Snacks", "unit": "Pack", "price": 110.0, "gst_rate": 18.0, "stock_qty": 14, "reorder_level": 15, "sales_history": "10,12,11,13,15,16,15"},
+        {"name": "Colgate Strong Teeth (200g)", "category": "Personal Care", "unit": "Tube", "price": 115.0, "gst_rate": 18.0, "stock_qty": 9, "reorder_level": 12, "sales_history": "6,7,8,7,9,10,9"},
+        {"name": "Toor Dal Premium (1kg)", "category": "Pulses", "unit": "Pack", "price": 168.0, "gst_rate": 5.0, "stock_qty": 22, "reorder_level": 15, "sales_history": "9,10,11,10,12,13,12"},
+        {"name": "Amul Butter (500g)", "category": "Dairy", "unit": "Carton", "price": 275.0, "gst_rate": 12.0, "stock_qty": 5, "reorder_level": 8, "sales_history": "4,5,5,6,7,8,7"},
+        {"name": "Maggi Masala Noodles (12-Pack)", "category": "Instant Food", "unit": "Pack", "price": 168.0, "gst_rate": 18.0, "stock_qty": 11, "reorder_level": 10, "sales_history": "7,8,9,8,10,11,10"},
+        {"name": "Classmate Notebook (180 pgs)", "category": "Stationery", "unit": "Book", "price": 65.0, "gst_rate": 12.0, "stock_qty": 30, "reorder_level": 15, "sales_history": "6,8,7,9,11,10,9"},
+    ],
+}
+
+
+def seed_owner_inventory(db: Session, owner_id: int, business_type: str):
+    items = STARTER_CATALOGS.get(business_type, STARTER_CATALOGS["Supermart"])
+    for item in items:
+        db.add(Product(owner_id=owner_id, **item))
+    db.commit()
+
+
+# ==============================================================================
+# 5. FASTAPI APP & PYDANTIC SCHEMAS
+# ==============================================================================
+app = FastAPI(title="VyaparPlus Pro — Digital Inventory, GST POS & PyTorch LSTM + Groq LLM")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
 class OTPRequest(BaseModel):
-    mobile: str
+    mobile: str = Field(..., min_length=10, max_length=10)
 
 
-class OTPVerify(BaseModel):
-    mobile: str
-    otp: str
-
-
-class OwnerRegister(BaseModel):
-    full_name: str
+class RegisterRequest(BaseModel):
+    owner_name: str
     business_name: str
     business_type: str
-    email: EmailStr
-    mobile: str
+    mobile: str = Field(..., min_length=10, max_length=10)
+    password: str = Field(..., min_length=4)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+
+class LoginRequest(BaseModel):
+    mobile: str = Field(..., min_length=10, max_length=10)
     password: str
 
 
-class OwnerLogin(BaseModel):
-    email: EmailStr
-    password: str
-
-
-class ForgotPasswordReset(BaseModel):
-    mobile: str
-    otp: str
-    new_password: str
+class DemoLoginRequest(BaseModel):
+    business_type: str = "Supermart"
 
 
 class ProductCreate(BaseModel):
-    business_type: str
-    sku: str
+    owner_id: int
     name: str
-    category: str
+    category: str = "General"
     unit: str = "Unit"
     price: float
     gst_rate: float = 5.0
-    stock: int
-    min_stock: int = 10
+    stock_qty: int
+    reorder_level: int = 10
 
 
-class BillItem(BaseModel):
+class RestockRequest(BaseModel):
+    add_qty: int = Field(..., gt=0)
+
+
+class BillItemInput(BaseModel):
     product_id: int
-    qty: int
+    qty: int = Field(..., gt=0)
 
 
-class BillCreate(BaseModel):
-    business_type: str
+class InvoiceCreate(BaseModel):
+    owner_id: int
     customer_name: str = "Walk-in Customer"
+    customer_mobile: str = ""
     payment_mode: str = "UPI"
-    items: list[BillItem]
+    items: List[BillItemInput]
 
 
 class AIChatRequest(BaseModel):
-    business_type: str
+    owner_id: int
     message: str
 
 
+# ==============================================================================
+# 6. AUTHENTICATION & 2FACTOR.IN SMS OTP ENDPOINTS
+# ==============================================================================
 @app.get("/")
 def serve_frontend():
     return FileResponse("index.html")
@@ -257,300 +246,347 @@ def serve_frontend():
 @app.post("/api/auth/send-otp")
 def send_otp(payload: OTPRequest, db: Session = Depends(get_db)):
     mobile = payload.mobile.strip()
-    if len(mobile) != 10 or not mobile.isdigit():
-        raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number")
+    if not mobile.isdigit() or len(mobile) != 10:
+        raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number.")
 
-    otp_code = str(secrets.randbelow(900000) + 100000)
-    record = db.query(OTPVerification).filter(OTPVerification.mobile == mobile).first()
-    if not record:
-        record = OTPVerification(mobile=mobile)
-        db.add(record)
+    existing = db.query(Owner).filter(Owner.mobile == mobile).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Mobile number already registered. Please sign in.")
 
-    record.otp_code = otp_code
-    record.expires_at = time.time() + 300
-    record.verified = False
+    otp_code = f"{random.randint(100000, 999999)}"
+    expires_at = datetime.utcnow() + timedelta(minutes=5)
+
+    db.query(OTPVerification).filter(OTPVerification.mobile == mobile).delete()
+    db.add(OTPVerification(mobile=mobile, otp_code=otp_code, expires_at=expires_at))
     db.commit()
 
-    sent = dispatch_real_sms(mobile, otp_code)
+    sms_sent = dispatch_real_sms(mobile, otp_code)
+    if sms_sent:
+        return {
+            "status": "sent",
+            "mode": "real_sms",
+            "message": f"Real 6-digit SMS OTP dispatched to +91-{mobile} via 2Factor.in.",
+        }
     return {
-        "status": "otp_sent",
-        "mobile": f"+91 {mobile}",
-        "sms_delivered": sent,
-        "demo_otp": None if sent else otp_code,
+        "status": "sent",
+        "mode": "demo_fallback",
+        "demo_otp": otp_code,
+        "message": f"SMS gateway fallback active. Use Demo OTP: {otp_code}",
     }
 
 
-@app.post("/api/auth/verify-otp")
-def verify_otp(payload: OTPVerify, db: Session = Depends(get_db)):
-    mobile = payload.mobile.strip()
-    record = db.query(OTPVerification).filter(OTPVerification.mobile == mobile).first()
-    if not record:
-        raise HTTPException(status_code=400, detail="Please request an OTP first")
-    if time.time() > record.expires_at:
-        raise HTTPException(status_code=400, detail="OTP expired. Please resend OTP")
-    if record.otp_code != payload.otp.strip():
-        raise HTTPException(status_code=400, detail="Invalid 6-digit OTP")
-
-    record.verified = True
-    db.commit()
-    return {"status": "verified"}
-
-
 @app.post("/api/auth/register")
-def register_owner(payload: OwnerRegister, db: Session = Depends(get_db)):
+def register_owner(payload: RegisterRequest, db: Session = Depends(get_db)):
     mobile = payload.mobile.strip()
-    otp_record = db.query(OTPVerification).filter(OTPVerification.mobile == mobile).first()
-    if not otp_record or not otp_record.verified:
-        raise HTTPException(status_code=403, detail="Please verify your mobile OTP before registering")
+    otp_record = (
+        db.query(OTPVerification)
+        .filter(OTPVerification.mobile == mobile, OTPVerification.otp_code == payload.otp.strip())
+        .first()
+    )
+    if not otp_record or otp_record.expires_at < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="Invalid or expired 6-digit OTP.")
 
-    if db.query(Owner).filter(Owner.email == payload.email).first():
-        raise HTTPException(status_code=400, detail="Email already registered")
     if db.query(Owner).filter(Owner.mobile == mobile).first():
-        raise HTTPException(status_code=400, detail="Mobile number already registered")
+        raise HTTPException(status_code=400, detail="Account already exists for this mobile number.")
 
     owner = Owner(
-        full_name=payload.full_name,
-        business_name=payload.business_name,
-        business_type=payload.business_type,
-        email=payload.email,
+        owner_name=payload.owner_name.strip(),
+        business_name=payload.business_name.strip(),
+        business_type=payload.business_type.strip(),
         mobile=mobile,
-        is_mobile_verified=True,
-        hashed_password=hash_password(payload.password),
+        password_hash=hash_password(payload.password),
     )
     db.add(owner)
+    db.commit()
+    db.refresh(owner)
+
     db.delete(otp_record)
     db.commit()
-    ensure_shop_seeded(db, payload.business_type)
+
+    seed_owner_inventory(db, owner.id, owner.business_type)
 
     return {
-        "status": "registered",
+        "status": "success",
         "owner": {
-            "full_name": owner.full_name,
+            "id": owner.id,
+            "owner_name": owner.owner_name,
             "business_name": owner.business_name,
             "business_type": owner.business_type,
-            "email": owner.email,
             "mobile": owner.mobile,
         },
     }
 
 
 @app.post("/api/auth/login")
-def login_owner(payload: OwnerLogin, db: Session = Depends(get_db)):
-    owner = db.query(Owner).filter(Owner.email == payload.email).first()
-    if not owner or not verify_password(payload.password, owner.hashed_password):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+def login_owner(payload: LoginRequest, db: Session = Depends(get_db)):
+    owner = db.query(Owner).filter(Owner.mobile == payload.mobile.strip()).first()
+    if not owner or owner.password_hash != hash_password(payload.password):
+        raise HTTPException(status_code=401, detail="Invalid mobile number or password.")
 
-    ensure_shop_seeded(db, owner.business_type)
     return {
-        "status": "authenticated",
+        "status": "success",
         "owner": {
-            "full_name": owner.full_name,
+            "id": owner.id,
+            "owner_name": owner.owner_name,
             "business_name": owner.business_name,
             "business_type": owner.business_type,
-            "email": owner.email,
             "mobile": owner.mobile,
         },
     }
 
 
-@app.post("/api/auth/forgot-password/send-otp")
-def send_forgot_password_otp(payload: OTPRequest, db: Session = Depends(get_db)):
-    mobile = payload.mobile.strip()
+@app.post("/api/auth/demo-login")
+def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
+    btype = payload.business_type if payload.business_type in STARTER_CATALOGS else "Supermart"
+    demo_mobile_map = {
+        "Hotel / Cafe": "9000000001",
+        "Supermart": "9000000002",
+        "General Store": "9000000003",
+    }
+    mobile = demo_mobile_map[btype]
     owner = db.query(Owner).filter(Owner.mobile == mobile).first()
+
     if not owner:
-        raise HTTPException(status_code=404, detail="No owner account found with this mobile number")
+        owner = Owner(
+            owner_name="Demo Shop Owner",
+            business_name=f"VyaparPlus Demo {btype}",
+            business_type=btype,
+            mobile=mobile,
+            password_hash=hash_password("demo1234"),
+        )
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
+        seed_owner_inventory(db, owner.id, btype)
 
-    otp_code = str(secrets.randbelow(900000) + 100000)
-    record = db.query(OTPVerification).filter(OTPVerification.mobile == mobile).first()
-    if not record:
-        record = OTPVerification(mobile=mobile)
-        db.add(record)
-
-    record.otp_code = otp_code
-    record.expires_at = time.time() + 300
-    record.verified = False
-    db.commit()
-
-    sent = dispatch_real_sms(mobile, otp_code)
     return {
-        "status": "otp_sent",
-        "email": owner.email,
-        "sms_delivered": sent,
-        "demo_otp": None if sent else otp_code,
+        "status": "success",
+        "owner": {
+            "id": owner.id,
+            "owner_name": owner.owner_name,
+            "business_name": owner.business_name,
+            "business_type": owner.business_type,
+            "mobile": owner.mobile,
+        },
     }
 
 
-@app.post("/api/auth/forgot-password/reset")
-def reset_owner_password(payload: ForgotPasswordReset, db: Session = Depends(get_db)):
-    mobile = payload.mobile.strip()
-    record = db.query(OTPVerification).filter(OTPVerification.mobile == mobile).first()
-    if not record or record.otp_code != payload.otp.strip() or time.time() > record.expires_at:
-        raise HTTPException(status_code=400, detail="Invalid or expired OTP")
-
-    owner = db.query(Owner).filter(Owner.mobile == mobile).first()
+# ==============================================================================
+# 7. INVENTORY, PYTORCH LSTM FORECASTING & GST POS ENDPOINTS
+# ==============================================================================
+@app.get("/api/dashboard/{owner_id}")
+def get_dashboard(owner_id: int, db: Session = Depends(get_db)):
+    owner = db.query(Owner).filter(Owner.id == owner_id).first()
     if not owner:
-        raise HTTPException(status_code=404, detail="Owner account not found")
+        raise HTTPException(status_code=404, detail="Shop owner not found.")
 
-    owner.hashed_password = hash_password(payload.new_password)
-    db.delete(record)
-    db.commit()
-    return {"status": "password_reset", "email": owner.email}
-
-
-@app.get("/api/dashboard/{business_type:path}")
-def get_dashboard_data(business_type: str, db: Session = Depends(get_db)):
-    ensure_shop_seeded(db, business_type)
-    products = db.query(Product).filter(Product.business_type == business_type).all()
-    invoices = db.query(Invoice).filter(Invoice.business_type == business_type).order_by(Invoice.id.desc()).all()
+    products = db.query(Product).filter(Product.owner_id == owner_id).all()
+    invoices = (
+        db.query(Invoice)
+        .filter(Invoice.owner_id == owner_id)
+        .order_by(Invoice.created_at.desc())
+        .all()
+    )
 
     enriched_products = []
-    low_stock_count = 0
-    inventory_value = 0.0
+    stockout_warnings = 0
+    total_inventory_value = 0.0
 
     for p in products:
-        ai_pred = safe_forecast(p)
-        if ai_pred["low_stock_alert"] or p.stock <= p.min_stock:
-            low_stock_count += 1
-        inventory_value += p.price * p.stock
+        history = [float(x) for x in p.sales_history.split(",") if x.strip()]
+        if len(history) < 7:
+            history = ([5.0] * (7 - len(history))) + history
+
+        forecast = lstm_forecaster.predict_item_demand(
+            product_id=p.id,
+            history=history[-7:],
+            current_stock=p.stock_qty,
+        )
+
+        is_low = p.stock_qty <= p.reorder_level or forecast["days_until_stockout"] <= 2.0
+        if is_low:
+            stockout_warnings += 1
+
+        total_inventory_value += round(p.price * p.stock_qty, 2)
+
         enriched_products.append({
             "id": p.id,
-            "sku": p.sku,
             "name": p.name,
             "category": p.category,
             "unit": p.unit,
             "price": p.price,
             "gst_rate": p.gst_rate,
-            "stock": p.stock,
-            "min_stock": p.min_stock,
-            "daily_sales_history": p.daily_sales_history,
-            "lstm_forecast": ai_pred,
+            "stock_qty": p.stock_qty,
+            "reorder_level": p.reorder_level,
+            "sales_history": history[-7:],
+            "predicted_tomorrow": forecast["predicted_tomorrow"],
+            "days_until_stockout": forecast["days_until_stockout"],
+            "recommended_reorder": forecast["recommended_reorder"],
+            "confidence_pct": forecast["confidence_pct"],
+            "status": "Critical / Low" if is_low else "Healthy",
         })
 
-    total_revenue = sum(inv.grand_total for inv in invoices)
+    total_revenue = round(sum(inv.grand_total for inv in invoices), 2)
+    total_gst_collected = round(sum(inv.cgst + inv.sgst for inv in invoices), 2)
+
+    invoice_list = [
+        {
+            "id": inv.id,
+            "invoice_no": inv.invoice_no,
+            "customer_name": inv.customer_name,
+            "customer_mobile": inv.customer_mobile,
+            "payment_mode": inv.payment_mode,
+            "subtotal": inv.subtotal,
+            "cgst": inv.cgst,
+            "sgst": inv.sgst,
+            "grand_total": inv.grand_total,
+            "items_summary": inv.items_summary,
+            "created_at": inv.created_at.strftime("%d %b %Y, %I:%M %p"),
+        }
+        for inv in invoices
+    ]
+
     return {
+        "owner": {
+            "id": owner.id,
+            "owner_name": owner.owner_name,
+            "business_name": owner.business_name,
+            "business_type": owner.business_type,
+            "mobile": owner.mobile,
+        },
         "kpis": {
-            "total_revenue": round(total_revenue, 2),
+            "total_revenue": total_revenue,
+            "total_gst_collected": total_gst_collected,
             "invoice_count": len(invoices),
-            "inventory_value": round(inventory_value, 2),
-            "low_stock_count": low_stock_count,
+            "inventory_value": round(total_inventory_value, 2),
+            "total_skus": len(products),
+            "stockout_warnings": stockout_warnings,
         },
         "products": enriched_products,
-        "invoices": [
-            {
-                "invoice_no": inv.invoice_no,
-                "customer_name": inv.customer_name,
-                "payment_mode": inv.payment_mode,
-                "subtotal": inv.subtotal,
-                "gst_total": inv.gst_total,
-                "grand_total": inv.grand_total,
-                "items": inv.items_json or [],
-            }
-            for inv in invoices[:15]
-        ],
+        "invoices": invoice_list,
     }
 
 
 @app.post("/api/products")
-def add_shop_product(item: ProductCreate, db: Session = Depends(get_db)):
-    default_curve = [max(2, round(item.stock * 0.35))] * 14
-    product = Product(**item.model_dump(), daily_sales_history=default_curve)
+def add_product(payload: ProductCreate, db: Session = Depends(get_db)):
+    product = Product(
+        owner_id=payload.owner_id,
+        name=payload.name.strip(),
+        category=payload.category.strip() or "General",
+        unit=payload.unit.strip() or "Unit",
+        price=payload.price,
+        gst_rate=payload.gst_rate,
+        stock_qty=payload.stock_qty,
+        reorder_level=payload.reorder_level,
+        sales_history="4,5,6,5,7,6,7",
+    )
     db.add(product)
     db.commit()
     db.refresh(product)
-    return {"status": "created", "id": product.id}
+    return {"status": "created", "product_id": product.id}
 
 
 @app.post("/api/products/{product_id}/restock")
-def restock_product(product_id: int, qty: int = 10, db: Session = Depends(get_db)):
+def restock_product(product_id: int, payload: RestockRequest, db: Session = Depends(get_db)):
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
-    product.stock += qty
+        raise HTTPException(status_code=404, detail="Product not found.")
+    product.stock_qty += payload.add_qty
     db.commit()
-    return {"status": "restocked", "new_stock": product.stock}
+    return {"status": "restocked", "new_stock": product.stock_qty}
 
 
-@app.post("/api/billing/create")
-def create_gst_bill(bill: BillCreate, db: Session = Depends(get_db)):
-    subtotal, gst_total = 0.0, 0.0
-    billed_items = []
+@app.post("/api/invoices")
+def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Add at least one item to generate a GST bill.")
 
-    for entry in bill.items:
-        product = db.query(Product).filter(Product.id == entry.product_id).first()
-        if not product or product.stock < entry.qty:
-            raise HTTPException(status_code=400, detail=f"Insufficient stock for product ID {entry.product_id}")
+    subtotal = 0.0
+    total_gst = 0.0
+    summary_parts = []
 
-        product.stock -= entry.qty
-        hist = list(product.daily_sales_history or [])
-        if hist:
-            hist[-1] += entry.qty
-        else:
-            hist.append(float(entry.qty))
-        product.daily_sales_history = hist
+    for item in payload.items:
+        product = db.query(Product).filter(Product.id == item.product_id).first()
+        if not product:
+            raise HTTPException(status_code=404, detail=f"Product ID {item.product_id} not found.")
+        if product.stock_qty < item.qty:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for {product.name} (Available: {product.stock_qty}).",
+            )
 
-        line_base = product.price * entry.qty
+        line_base = round(product.price * item.qty, 2)
         line_gst = round(line_base * (product.gst_rate / 100.0), 2)
         subtotal += line_base
-        gst_total += line_gst
+        total_gst += line_gst
 
-        billed_items.append({
-            "name": product.name,
-            "qty": entry.qty,
-            "price": product.price,
-            "gst": line_gst,
-            "total": round(line_base + line_gst, 2),
-        })
+        # Deduct stock and append today's sale to 7-day LSTM rolling sequence
+        product.stock_qty -= item.qty
+        hist = [float(x) for x in product.sales_history.split(",") if x.strip()]
+        hist.append(float(item.qty))
+        product.sales_history = ",".join(str(round(x, 1)) for x in hist[-7:])
 
-    inv_no = f"INV-{int(time.time()) % 100000}"
+        summary_parts.append(f"{product.name} × {item.qty}")
+
+    cgst = round(total_gst / 2.0, 2)
+    sgst = round(total_gst / 2.0, 2)
+    grand_total = round(subtotal + cgst + sgst, 2)
+    invoice_no = f"VP-{datetime.utcnow().strftime('%y%m%d')}-{random.randint(1000, 9999)}"
+
     invoice = Invoice(
-        invoice_no=inv_no,
-        business_type=bill.business_type,
-        customer_name=bill.customer_name,
-        payment_mode=bill.payment_mode,
+        invoice_no=invoice_no,
+        owner_id=payload.owner_id,
+        customer_name=payload.customer_name.strip() or "Walk-in Customer",
+        customer_mobile=payload.customer_mobile.strip(),
+        payment_mode=payload.payment_mode,
         subtotal=round(subtotal, 2),
-        gst_total=round(gst_total, 2),
-        grand_total=round(subtotal + gst_total, 2),
-        items_json=billed_items,
+        cgst=cgst,
+        sgst=sgst,
+        grand_total=grand_total,
+        items_summary=", ".join(summary_parts),
     )
     db.add(invoice)
     db.commit()
+    db.refresh(invoice)
+
     return {
         "status": "billed",
-        "invoice_no": inv_no,
-        "customer_name": bill.customer_name,
-        "payment_mode": bill.payment_mode,
-        "subtotal": invoice.subtotal,
-        "gst_total": invoice.gst_total,
-        "grand_total": invoice.grand_total,
-        "items": billed_items,
+        "invoice": {
+            "invoice_no": invoice.invoice_no,
+            "customer_name": invoice.customer_name,
+            "payment_mode": invoice.payment_mode,
+            "subtotal": invoice.subtotal,
+            "cgst": invoice.cgst,
+            "sgst": invoice.sgst,
+            "grand_total": invoice.grand_total,
+            "items_summary": invoice.items_summary,
+            "created_at": invoice.created_at.strftime("%d %b %Y, %I:%M %p"),
+        },
     }
 
 
+# ==============================================================================
+# 8. HYBRID LLM + PYTORCH LSTM COPILOT ENDPOINT (Groq GPT-OSS-120B)
+# ==============================================================================
 @app.post("/api/ai/chat")
 def ask_shop_llm(payload: AIChatRequest, db: Session = Depends(get_db)):
-    ensure_shop_seeded(db, payload.business_type)
-    products = db.query(Product).filter(Product.business_type == payload.business_type).all()
-    invoices = db.query(Invoice).filter(Invoice.business_type == payload.business_type).all()
+    dash = get_dashboard(payload.owner_id, db)
+    owner = dash["owner"]
+    kpis = dash["kpis"]
+    products = dash["products"]
 
-    total_rev = round(sum(inv.grand_total for inv in invoices), 2)
-    stock_lines = []
-    urgent_items = []
-
-    for p in products:
-        fc = safe_forecast(p)
-        line = (
-            f"- {p.name} ({p.sku}): Stock={p.stock} {p.unit}, Price=₹{p.price} (GST {p.gst_rate}%), "
-            f"LSTM Tomorrow={fc['predicted_tomorrow_units']}, Days Left={fc['estimated_days_until_stockout']}d, "
-            f"Suggested Restock=+{fc['suggested_restock_units']}"
-        )
-        stock_lines.append(line)
-        if fc["low_stock_alert"] or p.stock <= p.min_stock:
-            urgent_items.append(f"{p.name} (only {p.stock} left, order +{fc['suggested_restock_units']})")
+    item_lines = "\n".join(
+        f"- {p['name']} ({p['category']}): Stock={p['stock_qty']} {p['unit']}, Price=₹{p['price']}, "
+        f"GST={p['gst_rate']}%, LSTM Tomorrow Demand={p['predicted_tomorrow']} {p['unit']}, "
+        f"Days Left={p['days_until_stockout']}d, Reorder Rec=+{p['recommended_reorder']} {p['unit']}"
+        for p in products
+    )
 
     shop_context = (
-        f"Business Category: {payload.business_type}\n"
-        f"Total Revenue: ₹{total_rev} across {len(invoices)} invoices\n"
-        f"Live Inventory & PyTorch LSTM Forecast:\n" + "\n".join(stock_lines)
+        f"Shop Name: {owner['business_name']} ({owner['business_type']})\n"
+        f"Total Revenue: ₹{kpis['total_revenue']} across {kpis['invoice_count']} GST bills | "
+        f"Inventory Value: ₹{kpis['inventory_value']} | Low Stock Alerts: {kpis['stockout_warnings']}\n"
+        f"Live Inventory & PyTorch LSTM Forecast Matrix:\n{item_lines}"
     )
 
     api_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -563,37 +599,44 @@ def ask_shop_llm(payload: AIChatRequest, db: Session = Depends(get_db)):
                     "Content-Type": "application/json",
                 },
                 json={
-                    "model": "llama-3.1-8b-instant",
+                    "model": "openai/gpt-oss-120b",
                     "messages": [
                         {
                             "role": "system",
                             "content": (
-                                "You are VyaparPulse Pro AI Copilot, a smart retail assistant for Indian shop owners and workers. "
-                                "Answer concisely in clear bullet points using ₹ (INR) and the live shop data below. "
-                                "Help with restocking decisions, GST billing rules, and daily sales insights.\n\n"
+                                "You are VyaparPlus Pro AI Copilot, a smart retail assistant for Indian shop owners and workers. "
+                                "Answer the user's specific question directly in clear bullet points using ₹ (INR) and the live shop data below.\n\n"
                                 + shop_context
                             ),
                         },
                         {"role": "user", "content": payload.message},
                     ],
-                    "temperature": 0.3,
-                    "max_tokens": 350,
+                    "temperature": 0.4,
+                    "max_tokens": 400,
                 },
-                timeout=12,
+                timeout=15,
             )
             if resp.status_code == 200:
                 reply = resp.json()["choices"][0]["message"]["content"].strip()
-                return {"reply": reply, "engine": "Groq Llama-3.1-8B LLM + PyTorch LSTM Context"}
-        except Exception:
-            pass
+                return {"reply": reply, "engine": "Groq GPT-OSS-120B LLM + PyTorch LSTM"}
+            else:
+                print("Groq API Error:", resp.status_code, resp.text)
+        except Exception as e:
+            print("Groq Exception:", e)
 
-    urgent_text = ", ".join(urgent_items) if urgent_items else "All items have healthy stock levels."
-    return {
-        "reply": (
-            f"Live {payload.business_type} Snapshot:\n"
-            f"• Total Revenue: ₹{total_rev} ({len(invoices)} GST invoices)\n"
-            f"• Priority Restock Alerts: {urgent_text}\n"
-            f"• Tip: Use Billing & POS Terminal to generate GST bills—stock and LSTM forecasts update automatically."
-        ),
-        "engine": "VyaparPulse Local AI Fallback",
-    }
+    # Smart local fallback grounded in live shop metrics
+    low_items = [p for p in products if p["status"] != "Healthy"]
+    low_summary = (
+        "\n".join(
+            f"• **{p['name']}**: Only {p['stock_qty']} {p['unit']} left (~{p['days_until_stockout']}d). "
+            f"PyTorch LSTM predicts {p['predicted_tomorrow']} {p['unit']} tomorrow — reorder +{p['recommended_reorder']} {p['unit']}."
+            for p in low_items
+        )
+        if low_items
+        else "• All items currently have healthy stock levels."
+    )
+    fallback_reply = (
+        f"Here is your live status for **{owner['business_name']}** (Revenue: ₹{kpis['total_revenue']}):\n\n"
+        f"{low_summary}"
+    )
+    return {"reply": fallback_reply, "engine": "VyaparPlus Local AI Fallback"}
