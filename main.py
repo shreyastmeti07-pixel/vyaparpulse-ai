@@ -37,6 +37,7 @@ def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
         return None
 
     try:
+        # 1. Try 2Factor AUTOGEN2 (Direct Text SMS OTP)
         url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/AUTOGEN2"
         resp = requests.get(url, timeout=8)
         data = resp.json()
@@ -47,7 +48,6 @@ def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
         print("2Factor SMS Error:", e)
 
     return None
-
 
 # ==============================================================================
 # 3. RELATIONAL DATABASE MODELS
