@@ -2,7 +2,7 @@ import os
 import random
 import hashlib
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List
 
 import requests
 from fastapi import FastAPI, HTTPException, Depends
@@ -32,7 +32,6 @@ def hash_password(password: str) -> str:
 # 2. REAL SMS OTP GATEWAY DISPATCHER (2Factor.in Primary + Automatic Fallback)
 # ==============================================================================
 def dispatch_real_sms(mobile: str, otp_code: str) -> bool:
-    # 1. Primary: 2Factor.in SMS OTP API (+91)
     tf_key = os.getenv("TWOFACTOR_API_KEY", "").strip()
     if tf_key:
         try:
@@ -43,7 +42,6 @@ def dispatch_real_sms(mobile: str, otp_code: str) -> bool:
         except Exception as e:
             print("2Factor SMS Error:", e)
 
-    # 2. Secondary: Fast2SMS (if wallet has balance)
     api_key = os.getenv("FAST2SMS_API_KEY", "").strip()
     if api_key:
         try:
@@ -520,7 +518,6 @@ def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):
         subtotal += line_base
         total_gst += line_gst
 
-        # Deduct stock and append today's sale to 7-day LSTM rolling sequence
         product.stock_qty -= item.qty
         hist = [float(x) for x in product.sales_history.split(",") if x.strip()]
         hist.append(float(item.qty))
@@ -624,7 +621,6 @@ def ask_shop_llm(payload: AIChatRequest, db: Session = Depends(get_db)):
         except Exception as e:
             print("Groq Exception:", e)
 
-    # Smart local fallback grounded in live shop metrics
     low_items = [p for p in products if p["status"] != "Healthy"]
     low_summary = (
         "\n".join(
