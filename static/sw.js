@@ -1,8 +1,13 @@
-const CACHE_NAME = 'vyaparplus-v2';
+const CACHE_NAME = 'vyaparplus-v3';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
   '/static/icon.svg',
+  '/static/js/core.js',
+  '/static/js/auth.js',
+  '/static/js/pos.js',
+  '/static/js/business.js',
+  '/static/js/ai.js',
   '/static/i18n/en.json',
   '/static/i18n/hi.json',
   '/static/i18n/kn.json',
