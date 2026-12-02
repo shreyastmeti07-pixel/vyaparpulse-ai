@@ -25,27 +25,27 @@ Base = declarative_base()
 
 def hash_password(password: str) -> str:
     salt = "vyaparplus_2026_salt"
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100000).hexdigest()
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100000).hex()
 
 
 # ==============================================================================
-# 2. REAL SMS OTP GATEWAY DISPATCHER (2Factor.in AUTOGEN3 SMS-Only)
+# 2. REAL OTP GATEWAY DISPATCHER (2Factor.in AUTOGEN2 Call + SMS OTP)
 # ==============================================================================
-def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
+def dispatch_2factor_otp(mobile: str) -> Optional[str]:
     tf_key = os.getenv("TWOFACTOR_API_KEY", "").strip()
     if not tf_key:
         return None
 
     try:
-        # AUTOGEN3 enforces SMS-only delivery (disables Voice Call fallback)
-        url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/AUTOGEN3"
-        resp = requests.get(url, timeout=8)
+        # AUTOGEN2 delivers real OTP via Voice Call on DND numbers & SMS on non-DND
+        url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/AUTOGEN2"
+        resp = requests.get(url, timeout=10)
         data = resp.json()
-        print("2Factor AUTOGEN3 Response:", resp.status_code, data)
+        print("2Factor AUTOGEN2 Response:", resp.status_code, data)
         if resp.status_code == 200 and data.get("Status") == "Success" and data.get("OTP"):
             return str(data["OTP"]).strip()
     except Exception as e:
-        print("2Factor SMS Error:", e)
+        print("2Factor OTP Error:", e)
 
     return None
 
@@ -221,7 +221,7 @@ class AIChatRequest(BaseModel):
 
 
 # ==============================================================================
-# 6. AUTHENTICATION & 2FACTOR.IN SMS OTP ENDPOINTS
+# 6. AUTHENTICATION & 2FACTOR.IN REAL CALL/SMS OTP ENDPOINTS
 # ==============================================================================
 @app.get("/")
 def serve_frontend():
@@ -240,25 +240,22 @@ def send_otp(payload: OTPRequest, db: Session = Depends(get_db)):
         if existing:
             raise HTTPException(status_code=400, detail="Mobile number already registered. Please sign in.")
 
-        real_sms_otp = dispatch_2factor_sms_otp(mobile)
-        otp_code = real_sms_otp if real_sms_otp else f"{random.randint(100000, 999999)}"
-        expires_at = datetime.utcnow() + timedelta(minutes=5)
+        real_otp = dispatch_2factor_otp(mobile)
+        if not real_otp:
+            raise HTTPException(
+                status_code=502,
+                detail="2Factor.in OTP gateway could not dispatch the call/SMS. Check TWOFACTOR_API_KEY in Render.",
+            )
 
+        expires_at = datetime.utcnow() + timedelta(minutes=5)
         db.query(OTPVerification).filter(OTPVerification.mobile == mobile).delete()
-        db.add(OTPVerification(mobile=mobile, otp_code=otp_code, expires_at=expires_at))
+        db.add(OTPVerification(mobile=mobile, otp_code=real_otp, expires_at=expires_at))
         db.commit()
 
-        if real_sms_otp:
-            return {
-                "status": "sent",
-                "mode": "real_sms",
-                "message": f"Real 6-digit SMS OTP sent to +91-{mobile} via 2Factor.in.",
-            }
         return {
             "status": "sent",
-            "mode": "demo_fallback",
-            "demo_otp": otp_code,
-            "message": f"SMS gateway fallback active. Use Demo OTP: {otp_code}",
+            "mode": "real_otp",
+            "message": f"Real 6-digit OTP call/SMS dispatched to +91-{mobile} via 2Factor.in.",
         }
     except HTTPException:
         raise
