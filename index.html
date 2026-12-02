@@ -3,533 +3,749 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VyaparPlus Pro — Voice POS, OCR Scanner, PyTorch LSTM &amp; LLM</title>
+  <meta name="theme-color" content="#4f46e5" />
+  <title>VyaparPlus Pro — Smart Billing, Stock &amp; Shop Assistant</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
-    body { font-family: 'Inter', sans-serif; }
-    .nav-active { background: #4f46e5; color: #ffffff; }
-    .nav-idle { color: #cbd5e1; }
-    .nav-idle:hover { background: rgba(255, 255, 255, 0.08); color: #ffffff; }
+    body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+    .touch-target { min-height: 44px; }
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(8px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .modal-panel { animation: modalIn 0.16s ease-out; }
+    @keyframes shimmer {
+      0% { background-position: -400px 0; }
+      100% { background-position: 400px 0; }
+    }
+    .skeleton {
+      background: linear-gradient(90deg, rgba(148,163,184,0.16) 25%, rgba(148,163,184,0.28) 50%, rgba(148,163,184,0.16) 75%);
+      background-size: 800px 100%;
+      animation: shimmer 1.4s infinite linear;
+    }
     @media print {
       body * { visibility: hidden; }
       #receiptPrintArea, #receiptPrintArea * { visibility: visible; }
-      #receiptPrintArea { position: fixed; inset: 0; width: 100%; background: white; padding: 24px; }
+      #receiptPrintArea { position: fixed; inset: 0; width: 100%; background: white; color: black; padding: 24px; }
     }
   </style>
+  <script>
+    (function initTheme() {
+      const saved = localStorage.getItem('vp_theme');
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (saved === 'dark' || (!saved && prefersDark)) {
+        document.documentElement.classList.add('dark');
+      }
+    })();
+  </script>
 </head>
-<body class="bg-slate-50 text-slate-900 antialiased">
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased transition-colors duration-200">
 
-  <!-- 1. AUTHENTICATION & 2FACTOR.IN OTP ONBOARDING SCREEN -->
-  <div id="authScreen" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900">
-    <div class="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200">
+  <!-- Toast Notification Region -->
+  <div id="toastContainer" aria-live="polite" aria-atomic="true" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
 
-      <!-- Left Brand & 1-Click Coordinator Demo Panel -->
-      <div class="lg:col-span-5 bg-slate-900 text-white p-8 flex flex-col justify-between">
-        <div>
-          <div class="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-semibold mb-6">
-            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            Voice POS + OCR Scanner + PyTorch LSTM
+  <!-- 1. LANDING / SIGN-IN PORTAL -->
+  <div id="authScreen" class="min-h-screen flex flex-col justify-center p-4 sm:p-6 bg-slate-100 dark:bg-slate-950">
+    <div class="max-w-5xl w-full mx-auto">
+
+      <!-- Top Bar: Brand + Theme Toggle + How it works -->
+      <div class="flex items-center justify-between mb-6">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-base shadow-sm">
+            VP
           </div>
-          <h1 class="text-3xl font-extrabold tracking-tight">VyaparPlus Pro</h1>
-          <p class="text-slate-300 text-sm mt-3 leading-relaxed">
-            AI-powered Voice POS billing, Supplier Bill OCR scanner, live shelf inventory, and 7-day PyTorch LSTM demand forecasting built for Indian small businesses.
-          </p>
-
-          <div class="mt-7 space-y-3 text-xs text-slate-300">
-            <div class="flex items-center gap-2.5">
-              <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">✓</span>
-              Real +91 Call/SMS OTP Verification via 2Factor.in API
-            </div>
-            <div class="flex items-center gap-2.5">
-              <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">✓</span>
-              Hands-Free Voice POS Billing &amp; Stock Restock (Groq LLM)
-            </div>
-            <div class="flex items-center gap-2.5">
-              <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">✓</span>
-              AI Supplier Invoice OCR Scanner (Groq Vision)
-            </div>
-            <div class="flex items-center gap-2.5">
-              <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">✓</span>
-              7-Day PyTorch Neural Demand &amp; Stockout Alerts
-            </div>
+          <div>
+            <span class="font-extrabold text-lg tracking-tight text-slate-900 dark:text-white">VyaparPlus Pro</span>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Simple billing &amp; stock for Indian shops</p>
           </div>
         </div>
-
-        <div class="mt-8 pt-6 border-t border-slate-800">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-300 mb-2.5">
-            1-Click Hackathon Live Demo
-          </div>
-          <div class="grid grid-cols-3 gap-2">
-            <button onclick="quickDemoLogin('Hotel / Cafe')" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-indigo-600 text-xs font-semibold text-white transition">
-              ☕ Hotel / Cafe
-            </button>
-            <button onclick="quickDemoLogin('Supermart')" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-indigo-600 text-xs font-semibold text-white transition">
-              🛒 Supermart
-            </button>
-            <button onclick="quickDemoLogin('General Store')" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-indigo-600 text-xs font-semibold text-white transition">
-              🏪 General Store
-            </button>
-          </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="openHowItWorksModal()"
+            class="touch-target px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            How it works
+          </button>
+          <button type="button" onclick="toggleTheme()" aria-label="Toggle light or dark theme"
+            class="touch-target w-11 h-11 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-center text-base hover:bg-slate-50 dark:hover:bg-slate-800 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            <span class="theme-icon" aria-hidden="true">🌙</span>
+          </button>
         </div>
       </div>
 
-      <!-- Right Login / Register Form Panel -->
-      <div class="lg:col-span-7 p-8 sm:p-10">
-        <div class="flex gap-2 p-1 bg-slate-100 rounded-xl w-fit mb-6">
-          <button id="tabLoginBtn" onclick="switchAuthTab('login')" class="px-4 py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm">
-            Owner Sign In
-          </button>
-          <button id="tabRegisterBtn" onclick="switchAuthTab('register')" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900">
-            Register New Shop (2Factor OTP)
-          </button>
-        </div>
+      <!-- Main Auth Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
-        <div id="authAlert" class="hidden mb-4 p-3 rounded-xl text-xs font-semibold"></div>
+        <!-- PRIMARY CARD: Sign In (or Register when switched) -->
+        <div class="lg:col-span-7 bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-800 p-6 sm:p-8">
+          <div id="authAlert" role="alert" class="hidden mb-5 p-3.5 rounded-xl text-xs font-semibold"></div>
 
-        <!-- Sign In Form -->
-        <form id="loginForm" onsubmit="handleLogin(event)" class="space-y-4">
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Registered Mobile Number (+91)</label>
-            <input id="loginMobile" type="tel" maxlength="10" required placeholder="Enter 10-digit mobile number"
-              class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Password</label>
-            <input id="loginPassword" type="password" required placeholder="••••••••"
-              class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-          </div>
-          <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-lg shadow-indigo-200 transition">
-            Access VyaparPlus Dashboard →
-          </button>
-        </form>
-
-        <!-- Register Form with 2Factor.in OTP -->
-        <form id="registerForm" onsubmit="handleRegister(event)" class="hidden space-y-3.5">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Owner Full Name</label>
-              <input id="regOwnerName" type="text" required placeholder="e.g., Shreyas T Meti"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+          <!-- SIGN IN VIEW (Primary Action) -->
+          <div id="loginView">
+            <div class="mb-6">
+              <h1 class="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Sign in to your shop</h1>
+              <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Manage GST bills, daily stock, and low-stock alerts in one place.</p>
             </div>
-            <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Shop / Business Name</label>
-              <input id="regBusinessName" type="text" required placeholder="e.g., Pranavi Mart"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-            </div>
-          </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Business Category</label>
-              <select id="regBusinessType" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
-                <option value="Supermart">Supermart / Grocery</option>
-                <option value="Hotel / Cafe">Hotel / Cafe / Restaurant</option>
-                <option value="General Store">General Store</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Create Password</label>
-              <input id="regPassword" type="password" minlength="4" required placeholder="Min 4 characters"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-            </div>
-          </div>
+            <form id="loginForm" onsubmit="handleLogin(event)" class="space-y-4">
+              <div>
+                <label for="loginMobile" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">Registered Mobile Number (+91)</label>
+                <input id="loginMobile" type="tel" inputmode="numeric" maxlength="10" required placeholder="Enter 10-digit mobile number"
+                  class="touch-target w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition" />
+              </div>
+              <div>
+                <label for="loginPassword" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">Password</label>
+                <input id="loginPassword" type="password" required placeholder="Enter your password"
+                  class="touch-target w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition" />
+              </div>
+              <button type="submit" id="loginSubmitBtn"
+                class="touch-target w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900">
+                Sign In →
+              </button>
+            </form>
 
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Mobile Number (+91) &amp; Real 2Factor OTP</label>
-            <div class="flex gap-2">
-              <input id="regMobile" type="tel" maxlength="10" required placeholder="10-digit Indian mobile"
-                class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
-              <button type="button" id="sendOtpBtn" onclick="sendRealOTP()"
-                class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold whitespace-nowrap">
-                Send Real OTP
+            <!-- Secondary Action: Register -->
+            <div class="mt-6 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span class="text-xs text-slate-500 dark:text-slate-400">New shop owner?</span>
+              <button type="button" onclick="switchAuthTab('register')"
+                class="touch-target px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                Register New Shop
               </button>
             </div>
           </div>
 
-          <div id="otpBox" class="hidden p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2">
-            <div id="otpStatusText" class="text-xs font-semibold text-emerald-800"></div>
-            <input id="regOtpInput" type="text" maxlength="6" placeholder="Enter 6-digit OTP"
-              class="w-full px-3.5 py-2 rounded-xl border border-emerald-300 bg-white text-sm font-bold tracking-widest focus:ring-2 focus:ring-emerald-500 outline-none" />
+          <!-- REGISTER VIEW (Secondary Action) -->
+          <div id="registerView" class="hidden">
+            <div class="flex items-center justify-between mb-5">
+              <div>
+                <h1 class="text-xl font-extrabold text-slate-900 dark:text-white">Create your shop account</h1>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Verify your mobile number via OTP to get started.</p>
+              </div>
+              <button type="button" onclick="switchAuthTab('login')"
+                class="touch-target px-3 py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition">
+                ← Back to Sign In
+              </button>
+            </div>
+
+            <form id="registerForm" onsubmit="handleRegister(event)" class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label for="regOwnerName" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">Owner Full Name</label>
+                  <input id="regOwnerName" type="text" required placeholder="e.g., Ramesh Kulkarni"
+                    class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                </div>
+                <div>
+                  <label for="regBusinessName" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">Shop / Business Name</label>
+                  <input id="regBusinessName" type="text" required placeholder="e.g., Annapurna Mart"
+                    class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label for="regBusinessType" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">Shop Category</label>
+                  <select id="regBusinessType" class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">
+                    <option value="Supermart">Supermart / Grocery</option>
+                    <option value="Hotel / Cafe">Hotel / Cafe / Restaurant</option>
+                    <option value="General Store">General / Kirana Store</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="regPassword" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">Create Password</label>
+                  <input id="regPassword" type="password" minlength="4" required placeholder="At least 4 characters"
+                    class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                </div>
+              </div>
+
+              <div>
+                <label for="regMobile" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">Mobile Number (+91)</label>
+                <div class="flex gap-2">
+                  <input id="regMobile" type="tel" inputmode="numeric" maxlength="10" required placeholder="10-digit mobile number"
+                    class="touch-target flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                  <button type="button" id="sendOtpBtn" onclick="sendRealOTP()"
+                    class="touch-target px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold whitespace-nowrap transition">
+                    Send OTP
+                  </button>
+                </div>
+              </div>
+
+              <div id="otpBox" class="hidden p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                <div id="otpStatusText" class="text-xs font-semibold text-emerald-800 dark:text-emerald-300"></div>
+                <label for="regOtpInput" class="block text-xs font-bold text-emerald-900 dark:text-emerald-200">Enter 6-digit OTP</label>
+                <input id="regOtpInput" type="text" inputmode="numeric" maxlength="6" placeholder="••••••"
+                  class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-950 text-sm font-bold tracking-widest focus:ring-2 focus:ring-emerald-500 outline-none" />
+              </div>
+
+              <button type="submit" class="touch-target w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition">
+                Verify OTP &amp; Create Shop →
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- SECONDARY PANEL: Try Live Demo & Plain-Language Overview -->
+        <div class="lg:col-span-5 space-y-5">
+          <div class="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
+            <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">Built for everyday shopkeepers</h2>
+            <ul class="mt-4 space-y-3 text-xs text-slate-600 dark:text-slate-300">
+              <li class="flex items-start gap-2.5">
+                <span class="w-5 h-5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold shrink-0">✓</span>
+                <span>Create GST bills in seconds with automatic CGST &amp; SGST calculation and printable receipts.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="w-5 h-5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold shrink-0">✓</span>
+                <span>Speak to bill or restock items hands-free, or snap a photo of a supplier bill to update stock.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="w-5 h-5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold shrink-0">✓</span>
+                <span>See tomorrow's expected demand and get early alerts before popular items run out.</span>
+              </li>
+            </ul>
           </div>
 
-          <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-lg shadow-indigo-200 transition">
-            Verify OTP &amp; Launch Shop →
-          </button>
-        </form>
+          <div class="bg-slate-900 dark:bg-slate-900/90 text-white rounded-3xl border border-slate-800 p-6 shadow-sm">
+            <div class="text-xs font-bold uppercase tracking-wider text-indigo-300">Try Demo Without Signing Up</div>
+            <p class="text-xs text-slate-300 mt-1 mb-4">Explore a pre-loaded shop with sample products and GST bills.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2.5">
+              <button type="button" onclick="quickDemoLogin('Supermart')"
+                class="touch-target px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-indigo-600 border border-slate-700 text-xs font-bold text-left flex items-center justify-between transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+                <span>🛒 Try Supermart Demo</span>
+                <span class="text-slate-400" aria-hidden="true">→</span>
+              </button>
+              <button type="button" onclick="quickDemoLogin('General Store')"
+                class="touch-target px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-indigo-600 border border-slate-700 text-xs font-bold text-left flex items-center justify-between transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+                <span>🏪 Try Kirana / General Store</span>
+                <span class="text-slate-400" aria-hidden="true">→</span>
+              </button>
+              <button type="button" onclick="quickDemoLogin('Hotel / Cafe')"
+                class="touch-target px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-indigo-600 border border-slate-700 text-xs font-bold text-left flex items-center justify-between transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+                <span>☕ Try Hotel / Cafe Demo</span>
+                <span class="text-slate-400" aria-hidden="true">→</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
       </div>
     </div>
   </div>
 
   <!-- 2. MAIN WORKSPACE SHELL -->
-  <div id="appShell" class="hidden min-h-screen flex flex-col lg:flex-row">
+  <div id="appShell" class="hidden min-h-screen flex flex-col lg:flex-row pb-20 lg:pb-0">
 
-    <!-- Left Navigation Sidebar -->
-    <aside class="w-full lg:w-64 bg-slate-950 text-white flex flex-col justify-between p-5 shrink-0">
+    <!-- Desktop Sidebar -->
+    <aside class="hidden lg:flex w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex-col justify-between p-5 shrink-0">
       <div>
-        <div class="flex items-center gap-3 pb-5 border-b border-slate-800">
-          <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center font-extrabold text-base shadow-lg">
+        <div class="flex items-center gap-3 pb-5 border-b border-slate-200 dark:border-slate-800">
+          <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-base shadow-sm">
             VP
           </div>
           <div>
-            <div class="font-bold text-base leading-tight">VyaparPlus Pro</div>
-            <div class="text-[11px] text-emerald-400 font-semibold mt-0.5">● Voice + OCR + PyTorch LSTM</div>
+            <div class="font-extrabold text-sm text-slate-900 dark:text-white leading-tight">VyaparPlus Pro</div>
+            <div class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">● Shop Ready</div>
           </div>
         </div>
 
-        <nav class="mt-5 space-y-1.5">
-          <button onclick="showSection('dashboard')" id="nav-dashboard" class="nav-active w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition">
-            <span>📊</span> Executive Dashboard
+        <nav aria-label="Main navigation" class="mt-5 space-y-1.5">
+          <button type="button" onclick="showSection('dashboard')" id="nav-dashboard" aria-current="page"
+            class="touch-target w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white transition">
+            <span aria-hidden="true">📊</span> Home Overview
           </button>
-          <button onclick="showSection('pos')" id="nav-pos" class="nav-idle w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition">
-            <span>🧾</span> Billing &amp; POS Terminal
+          <button type="button" onclick="showSection('pos')" id="nav-pos"
+            class="touch-target w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+            <span aria-hidden="true">🧾</span> Create Bill (POS)
           </button>
-          <button onclick="showSection('inventory')" id="nav-inventory" class="nav-idle w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition">
-            <span>📦</span> Inventory &amp; LSTM AI
+          <button type="button" onclick="showSection('inventory')" id="nav-inventory"
+            class="touch-target w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+            <span aria-hidden="true">📦</span> Stock &amp; Forecast
           </button>
-          <button onclick="showSection('ledger')" id="nav-ledger" class="nav-idle w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition">
-            <span>📈</span> Sales &amp; GST Ledger
+          <button type="button" onclick="showSection('ledger')" id="nav-ledger"
+            class="touch-target w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+            <span aria-hidden="true">📈</span> Sales &amp; GST Bills
           </button>
         </nav>
       </div>
 
-      <div class="mt-8 pt-4 border-t border-slate-800">
-        <div class="text-xs font-bold text-white truncate" id="sidebarShopName">Shop Name</div>
-        <div class="text-[11px] text-slate-400 mt-0.5" id="sidebarOwnerMeta">Owner • +91</div>
-        <button onclick="logout()" class="mt-3 w-full py-2 rounded-xl bg-slate-900 hover:bg-rose-600/20 hover:text-rose-300 text-slate-300 text-xs font-semibold border border-slate-800 transition">
+      <div class="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+        <button type="button" onclick="openHowItWorksModal()"
+          class="touch-target w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+          ℹ️ How it works
+        </button>
+        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          <div class="text-xs font-bold text-slate-900 dark:text-white truncate" id="sidebarShopName">Shop Name</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate" id="sidebarOwnerMeta">Owner • +91</div>
+        </div>
+        <button type="button" onclick="logout()"
+          class="touch-target w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition">
           Sign Out
         </button>
       </div>
     </aside>
 
-    <!-- Main Content Area -->
-    <main class="flex-1 p-5 sm:p-8 overflow-y-auto">
+    <!-- Mobile Sticky Header -->
+    <div class="lg:hidden sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-sm shrink-0">VP</div>
+        <div class="min-w-0">
+          <div id="mobileShopName" class="text-sm font-extrabold text-slate-900 dark:text-white truncate">VyaparPlus Pro</div>
+          <div id="mobileShopBadge" class="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold truncate">Supermart</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="toggleTheme()" aria-label="Toggle light or dark theme"
+          class="touch-target w-11 h-11 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-base">
+          <span class="theme-icon" aria-hidden="true">🌙</span>
+        </button>
+        <button type="button" onclick="openMobileMenu()" aria-label="Open shop menu"
+          class="touch-target w-11 h-11 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-lg font-bold">
+          ☰
+        </button>
+      </div>
+    </div>
 
-      <!-- Top Header Action Bar -->
-      <header class="flex flex-wrap items-center justify-between gap-4 mb-7">
+    <!-- Main Content Area -->
+    <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-7xl w-full mx-auto">
+
+      <!-- Desktop/Page Header -->
+      <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
-          <div class="flex items-center gap-2.5">
-            <h2 id="pageTitle" class="text-2xl font-extrabold text-slate-900">Executive Dashboard</h2>
-            <span id="businessTypeBadge" class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold">Supermart</span>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h1 id="pageTitle" class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">Home Overview</h1>
+            <span id="businessTypeBadge" class="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold">Supermart</span>
           </div>
-          <p class="text-xs text-slate-500 mt-1">Voice POS Billing • AI Supplier Bill OCR Scanner • 7-Day PyTorch LSTM &amp; Groq LLM Copilot</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Daily sales, GST bills, stock alerts, and easy restocking</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <button onclick="openVoiceModal()" class="px-3.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 transition">
-            <span>🎙️</span> Voice POS &amp; Stock
+          <button type="button" onclick="openVoiceModal()"
+            class="touch-target px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-1.5 transition">
+            <span aria-hidden="true">🎙️</span> Voice Billing
           </button>
-          <button onclick="openOcrModal()" class="px-3.5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 transition">
-            <span>📸</span> Scan Supplier Bill
+          <button type="button" onclick="openOcrModal()"
+            class="touch-target px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-1.5 transition">
+            <span aria-hidden="true">📸</span> Scan Purchase Bill
           </button>
-          <button onclick="openAddProductModal()" class="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition">
-            + Add SKU
+          <button type="button" onclick="openAddProductModal()"
+            class="touch-target px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold transition">
+            + Add Product
           </button>
-          <button onclick="showSection('pos')" class="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">
-            + New GST Bill
+          <button type="button" onclick="showSection('pos')"
+            class="touch-target px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition">
+            + New Bill
           </button>
-          <button onclick="openAICopilotModal()" class="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 transition">
-            <span>🤖</span> AI Copilot
+          <button type="button" onclick="openAICopilotModal()"
+            class="touch-target px-3.5 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center gap-1.5 transition">
+            <span aria-hidden="true">💬</span> Shop Assistant
+          </button>
+          <button type="button" onclick="toggleTheme()" aria-label="Toggle light or dark theme"
+            class="hidden lg:flex touch-target w-11 h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 items-center justify-center text-base hover:bg-slate-50 dark:hover:bg-slate-800 transition">
+            <span class="theme-icon" aria-hidden="true">🌙</span>
           </button>
         </div>
       </header>
 
-      <!-- SECTION 1: EXECUTIVE DASHBOARD -->
-      <section id="sec-dashboard" class="space-y-6">
+      <!-- LOADING SKELETON -->
+      <div id="dashboardSkeleton" class="hidden space-y-6" aria-label="Loading shop data">
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">Total Billed Revenue</div>
-            <div id="kpiRevenue" class="text-2xl font-extrabold text-slate-900 mt-1.5">₹0</div>
-            <div class="text-[11px] text-emerald-600 font-semibold mt-1">● Live SQLite Ledger Synced</div>
+          <div class="h-28 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"><div class="h-3 w-24 rounded skeleton mb-3"></div><div class="h-7 w-32 rounded skeleton"></div></div>
+          <div class="h-28 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"><div class="h-3 w-24 rounded skeleton mb-3"></div><div class="h-7 w-20 rounded skeleton"></div></div>
+          <div class="h-28 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"><div class="h-3 w-24 rounded skeleton mb-3"></div><div class="h-7 w-28 rounded skeleton"></div></div>
+          <div class="h-28 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"><div class="h-3 w-24 rounded skeleton mb-3"></div><div class="h-7 w-16 rounded skeleton"></div></div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-7 h-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"><div class="h-full w-full rounded-xl skeleton"></div></div>
+          <div class="lg:col-span-5 h-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"><div class="h-full w-full rounded-xl skeleton"></div></div>
+        </div>
+      </div>
+
+      <!-- SECTION 1: HOME OVERVIEW -->
+      <section id="sec-dashboard" class="space-y-6">
+        <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+          <div class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Sales</div>
+            <div id="kpiRevenue" class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">—</div>
+            <div id="kpiRevenueSub" class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1">All bills recorded</div>
           </div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">GST Invoices Generated</div>
-            <div id="kpiInvoices" class="text-2xl font-extrabold text-slate-900 mt-1.5">0</div>
-            <div id="kpiGstTotal" class="text-[11px] text-indigo-600 font-semibold mt-1">CGST + SGST Auto-Computed</div>
+          <div class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Bills Created</div>
+            <div id="kpiInvoices" class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">—</div>
+            <div id="kpiGstTotal" class="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold mt-1">CGST &amp; SGST included</div>
           </div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">Shop Inventory Value</div>
-            <div id="kpiInventoryVal" class="text-2xl font-extrabold text-slate-900 mt-1.5">₹0</div>
-            <div id="kpiSkuCount" class="text-[11px] text-slate-500 font-semibold mt-1">0 Active SKUs</div>
+          <div class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Stock Value</div>
+            <div id="kpiInventoryVal" class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1.5">—</div>
+            <div id="kpiSkuCount" class="text-[11px] text-slate-500 dark:text-slate-400 font-semibold mt-1">Items in shop</div>
           </div>
-          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <div class="text-xs font-semibold text-slate-500">LSTM Stockout Warnings</div>
-            <div id="kpiWarnings" class="text-2xl font-extrabold text-amber-600 mt-1.5">0</div>
-            <div class="text-[11px] text-amber-700 font-semibold mt-1">7-Day Neural Sequence Watch</div>
+          <div class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500 dark:text-slate-400">Low Stock Alerts</div>
+            <div id="kpiWarnings" class="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1.5">—</div>
+            <div class="text-[11px] text-amber-700 dark:text-amber-400 font-semibold mt-1">Needs restock soon</div>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div class="lg:col-span-7 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+        <!-- Empty shop banner if 0 products -->
+        <div id="emptyShopBanner" class="hidden bg-white dark:bg-slate-900 border border-dashed border-indigo-300 dark:border-indigo-700 rounded-3xl p-8 text-center">
+          <div class="text-3xl mb-2" aria-hidden="true">🏪</div>
+          <h2 class="text-lg font-extrabold text-slate-900 dark:text-white">Welcome to your new shop!</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">Add your first item manually or snap a photo of a supplier purchase bill to fill your shelf in seconds.</p>
+          <div class="mt-5 flex flex-wrap justify-center gap-3">
+            <button type="button" onclick="openAddProductModal()" class="touch-target px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+              + Add your first product
+            </button>
+            <button type="button" onclick="openOcrModal()" class="touch-target px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800">
+              📸 Scan supplier bill
+            </button>
+          </div>
+        </div>
+
+        <div id="overviewMainGrid" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-7 bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
             <div class="mb-4">
-              <h3 class="text-base font-extrabold text-slate-900">PyTorch LSTM: Actual Stock vs Predicted Tomorrow Demand</h3>
-              <p class="text-xs text-slate-500">Deep-learning forecast trained on 7-day rolling item sales sequences</p>
+              <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Current Stock vs. Tomorrow's Expected Demand</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Based on your recent 7-day sales trend</p>
             </div>
             <div class="h-64">
               <canvas id="lstmChart"></canvas>
             </div>
           </div>
 
-          <div class="lg:col-span-5 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+          <div class="lg:col-span-5 bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between mb-4">
-                <h3 class="text-base font-extrabold text-slate-900">Priority Restock Watch (LSTM AI)</h3>
-                <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">Action Needed</span>
+                <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Items Running Low</h2>
+                <span class="px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-[11px] font-bold">Restock Watch</span>
               </div>
               <div id="priorityRestockList" class="space-y-2.5 max-h-60 overflow-y-auto pr-1"></div>
             </div>
-            <button onclick="showSection('inventory')" class="mt-4 w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition">
-              Open Full Inventory &amp; Forecast Matrix →
+            <button type="button" onclick="showSection('inventory')" class="touch-target mt-4 w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold transition">
+              View All Stock &amp; Forecasts →
             </button>
           </div>
         </div>
 
-        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
           <div class="flex items-center justify-between mb-4">
-            <h3 class="text-base font-extrabold text-slate-900">Recent GST Tax Invoices</h3>
-            <button onclick="showSection('ledger')" class="text-xs font-bold text-indigo-600 hover:underline">View All Bills →</button>
+            <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Recent Bills</h2>
+            <button type="button" onclick="showSection('ledger')" class="touch-target px-2 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline">View All Bills →</button>
           </div>
-          <div class="overflow-x-auto">
+          <!-- Desktop Table -->
+          <div class="hidden md:block overflow-x-auto">
             <table class="w-full text-left border-collapse">
               <thead>
-                <tr class="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                  <th class="py-2.5 px-3">Invoice No</th>
+                <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                  <th class="py-2.5 px-3">Bill No</th>
                   <th class="py-2.5 px-3">Customer</th>
                   <th class="py-2.5 px-3">Items</th>
                   <th class="py-2.5 px-3">GST (CGST+SGST)</th>
-                  <th class="py-2.5 px-3">Grand Total</th>
+                  <th class="py-2.5 px-3 text-right">Total</th>
                 </tr>
               </thead>
-              <tbody id="recentInvoicesBody" class="divide-y divide-slate-100 text-xs"></tbody>
+              <tbody id="recentInvoicesBody" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs"></tbody>
             </table>
           </div>
+          <!-- Mobile Cards -->
+          <div id="recentInvoicesCards" class="md:hidden space-y-2.5"></div>
         </div>
       </section>
 
       <!-- SECTION 2: BILLING & POS TERMINAL -->
       <section id="sec-pos" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-7 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div class="flex items-center justify-between mb-4">
+        <div class="lg:col-span-7 bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div>
-              <h3 class="text-base font-extrabold text-slate-900">Tap Items to Add to GST Bill</h3>
-              <p class="text-xs text-slate-500">Real-time shelf stock &amp; Indian GST slab calculation</p>
+              <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Tap Items to Add to Bill</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Live shelf stock &amp; automatic GST calculation</p>
             </div>
-            <input id="posSearch" oninput="renderPosCatalog()" type="text" placeholder="Search SKU..."
-              class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-indigo-500 outline-none" />
+            <div class="w-full sm:w-56">
+              <label for="posSearch" class="sr-only">Search products</label>
+              <input id="posSearch" oninput="renderPosCatalog()" type="search" placeholder="Search item name..."
+                class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs focus:ring-2 focus:ring-indigo-500 outline-none" />
+            </div>
           </div>
           <div id="posProductGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[520px] overflow-y-auto pr-1"></div>
         </div>
 
-        <div class="lg:col-span-5 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+        <div class="lg:col-span-5 bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
           <div>
-            <h3 class="text-base font-extrabold text-slate-900 mb-4">Live GST Tax Invoice Cart</h3>
+            <h2 class="text-base font-extrabold text-slate-900 dark:text-white mb-4">Current Bill</h2>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
-              <input id="billCustomerName" type="text" placeholder="Customer Name (Walk-in)"
-                class="px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none" />
-              <select id="billPaymentMode" class="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white outline-none">
-                <option value="UPI">UPI / QR Scan</option>
-                <option value="Cash">Cash</option>
-                <option value="Card">Debit / Credit Card</option>
-              </select>
+              <div>
+                <label for="billCustomerName" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Customer Name</label>
+                <input id="billCustomerName" type="text" placeholder="Walk-in Customer"
+                  class="touch-target w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <div>
+                <label for="billPaymentMode" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Payment Method</label>
+                <select id="billPaymentMode" class="touch-target w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="UPI">UPI / QR Scan</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Card">Debit / Credit Card</option>
+                </select>
+              </div>
             </div>
 
-            <div id="cartItemsList" class="space-y-2 max-h-64 overflow-y-auto border-y border-slate-100 py-3"></div>
+            <div id="cartItemsList" class="space-y-2 max-h-64 overflow-y-auto border-y border-slate-100 dark:border-slate-800 py-3"></div>
           </div>
 
           <div class="mt-4 space-y-2 text-xs">
-            <div class="flex justify-between text-slate-600"><span>Taxable Subtotal</span><span id="cartSubtotal" class="font-bold">₹0.00</span></div>
-            <div class="flex justify-between text-slate-600"><span>CGST (Central GST)</span><span id="cartCgst" class="font-bold">₹0.00</span></div>
-            <div class="flex justify-between text-slate-600"><span>SGST (State GST)</span><span id="cartSgst" class="font-bold">₹0.00</span></div>
-            <div class="flex justify-between text-base font-extrabold text-slate-900 pt-2 border-t border-slate-200">
-              <span>Grand Total</span><span id="cartGrandTotal" class="text-indigo-600">₹0.00</span>
+            <div class="flex justify-between text-slate-600 dark:text-slate-400"><span>Item Subtotal</span><span id="cartSubtotal" class="font-bold text-slate-900 dark:text-white">₹0.00</span></div>
+            <div class="flex justify-between text-slate-600 dark:text-slate-400"><span>CGST (Central GST)</span><span id="cartCgst" class="font-bold text-slate-900 dark:text-white">₹0.00</span></div>
+            <div class="flex justify-between text-slate-600 dark:text-slate-400"><span>SGST (State GST)</span><span id="cartSgst" class="font-bold text-slate-900 dark:text-white">₹0.00</span></div>
+            <div class="flex justify-between text-base font-extrabold text-slate-900 dark:text-white pt-2 border-t border-slate-200 dark:border-slate-800">
+              <span>Grand Total</span><span id="cartGrandTotal" class="text-indigo-600 dark:text-indigo-400">₹0.00</span>
             </div>
 
-            <button onclick="submitGstInvoice()" class="mt-3 w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-100 transition">
-              Generate GST Invoice &amp; Deduct Stock ✓
+            <button type="button" id="submitBillBtn" onclick="submitGstInvoice()"
+              class="touch-target mt-3 w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition">
+              Complete Bill &amp; Print Receipt ✓
             </button>
           </div>
         </div>
       </section>
 
-      <!-- SECTION 3: INVENTORY & PYTORCH LSTM FORECAST MATRIX -->
-      <section id="sec-inventory" class="hidden bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+      <!-- SECTION 3: STOCK & FORECAST -->
+      <section id="sec-inventory" class="hidden bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
-            <h3 class="text-base font-extrabold text-slate-900">Full Inventory &amp; 7-Day PyTorch LSTM Forecast Matrix</h3>
-            <p class="text-xs text-slate-500">Live shelf stock, 7-day neural demand forecast, stockout countdown &amp; 1-click restock</p>
+            <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Shop Stock &amp; Demand Forecast</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">See current shelf counts, tomorrow's expected demand, and 1-tap restock</p>
           </div>
-          <div class="flex gap-2">
-            <button onclick="openOcrModal()" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">
-              📸 Scan Supplier Bill
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="openOcrModal()" class="touch-target px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition">
+              📸 Scan Purchase Bill
             </button>
-            <button onclick="openAddProductModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
-              + Add New SKU
+            <button type="button" onclick="openAddProductModal()" class="touch-target px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition">
+              + Add Product
             </button>
           </div>
         </div>
 
-        <div class="overflow-x-auto">
+        <!-- Desktop Table -->
+        <div class="hidden md:block overflow-x-auto">
           <table class="w-full text-left border-collapse">
             <thead>
-              <tr class="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                <th class="py-3 px-3">Item Name &amp; Category</th>
-                <th class="py-3 px-3">Unit Price &amp; GST</th>
-                <th class="py-3 px-3">Shelf Stock</th>
-                <th class="py-3 px-3">LSTM Tomorrow</th>
-                <th class="py-3 px-3">Days Left</th>
-                <th class="py-3 px-3">Recommended Order</th>
-                <th class="py-3 px-3">Quick Action</th>
+              <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                <th class="py-3 px-3">Product &amp; Category</th>
+                <th class="py-3 px-3">Price &amp; GST</th>
+                <th class="py-3 px-3">In Stock</th>
+                <th class="py-3 px-3">Tomorrow's Expected Demand</th>
+                <th class="py-3 px-3">Stock Status</th>
+                <th class="py-3 px-3">Suggested Reorder</th>
+                <th class="py-3 px-3 text-right">Quick Restock</th>
               </tr>
             </thead>
-            <tbody id="inventoryMatrixBody" class="divide-y divide-slate-100 text-xs"></tbody>
+            <tbody id="inventoryMatrixBody" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs"></tbody>
           </table>
         </div>
+
+        <!-- Mobile Cards -->
+        <div id="inventoryCards" class="md:hidden space-y-3"></div>
       </section>
 
-      <!-- SECTION 4: SALES & GST AUDIT LEDGER -->
-      <section id="sec-ledger" class="hidden bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+      <!-- SECTION 4: SALES & GST BILLS -->
+      <section id="sec-ledger" class="hidden bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
         <div class="mb-5">
-          <h3 class="text-base font-extrabold text-slate-900">Complete Sales &amp; GST Tax Audit Ledger</h3>
-          <p class="text-xs text-slate-500">Every finalized POS transaction with CGST/SGST breakdown and receipt reprint</p>
+          <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Sales &amp; GST Bill History</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Every completed sale with CGST/SGST breakdown and reprint option</p>
         </div>
 
-        <div class="overflow-x-auto">
+        <!-- Desktop Table -->
+        <div class="hidden md:block overflow-x-auto">
           <table class="w-full text-left border-collapse">
             <thead>
-              <tr class="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                <th class="py-3 px-3">Invoice ID</th>
+              <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                <th class="py-3 px-3">Bill No</th>
                 <th class="py-3 px-3">Date &amp; Time</th>
                 <th class="py-3 px-3">Customer &amp; Mode</th>
-                <th class="py-3 px-3">Items Billed</th>
+                <th class="py-3 px-3">Items Sold</th>
                 <th class="py-3 px-3">Subtotal</th>
                 <th class="py-3 px-3">CGST + SGST</th>
-                <th class="py-3 px-3">Grand Total</th>
-                <th class="py-3 px-3">Receipt</th>
+                <th class="py-3 px-3">Total</th>
+                <th class="py-3 px-3 text-right">Receipt</th>
               </tr>
             </thead>
-            <tbody id="fullLedgerBody" class="divide-y divide-slate-100 text-xs"></tbody>
+            <tbody id="fullLedgerBody" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs"></tbody>
           </table>
         </div>
+
+        <!-- Mobile Cards -->
+        <div id="fullLedgerCards" class="md:hidden space-y-3"></div>
       </section>
 
     </main>
+
+    <!-- Mobile Sticky Bottom Navigation -->
+    <nav aria-label="Mobile navigation" class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 grid grid-cols-4 gap-1 px-2 py-1.5">
+      <button type="button" onclick="showSection('dashboard')" id="mnav-dashboard" class="touch-target flex flex-col items-center justify-center rounded-xl py-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60">
+        <span aria-hidden="true" class="text-base">📊</span>
+        <span>Home</span>
+      </button>
+      <button type="button" onclick="showSection('pos')" id="mnav-pos" class="touch-target flex flex-col items-center justify-center rounded-xl py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+        <span aria-hidden="true" class="text-base">🧾</span>
+        <span>Bill</span>
+      </button>
+      <button type="button" onclick="showSection('inventory')" id="mnav-inventory" class="touch-target flex flex-col items-center justify-center rounded-xl py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+        <span aria-hidden="true" class="text-base">📦</span>
+        <span>Stock</span>
+      </button>
+      <button type="button" onclick="showSection('ledger')" id="mnav-ledger" class="touch-target flex flex-col items-center justify-center rounded-xl py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+        <span aria-hidden="true" class="text-base">📈</span>
+        <span>Bills</span>
+      </button>
+    </nav>
   </div>
 
-  <!-- 3. MODAL: OPTION 1 - VOICE POS BILLING & INVENTORY RESTOCK -->
-  <div id="voiceModal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-    <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
-        <div>
-          <h3 class="text-base font-extrabold text-slate-900">🎙️ Voice POS Billing &amp; Stock Restock</h3>
-          <p class="text-[11px] text-slate-500">Speak a billing or inventory command — parsed by Groq GPT-OSS-120B</p>
+  <!-- MOBILE SLIDE-OVER MENU -->
+  <div id="mobileMenuDrawer" role="dialog" aria-modal="true" aria-label="Shop menu" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs">
+    <div class="ml-auto w-72 max-w-[85%] h-full bg-white dark:bg-slate-900 p-5 flex flex-col justify-between shadow-2xl">
+      <div>
+        <div class="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
+          <span class="font-extrabold text-sm">Shop Menu</span>
+          <button type="button" onclick="closeMobileMenu()" aria-label="Close menu" class="touch-target w-11 h-11 rounded-xl flex items-center justify-center text-lg">✕</button>
         </div>
-        <button onclick="closeVoiceModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
+        <div class="mt-4 space-y-2">
+          <button type="button" onclick="closeMobileMenu(); openVoiceModal()" class="touch-target w-full px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-left text-xs font-bold">🎙️ Voice Billing &amp; Stock</button>
+          <button type="button" onclick="closeMobileMenu(); openOcrModal()" class="touch-target w-full px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-left text-xs font-bold">📸 Scan Purchase Bill</button>
+          <button type="button" onclick="closeMobileMenu(); openAddProductModal()" class="touch-target w-full px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-left text-xs font-bold">+ Add New Product</button>
+          <button type="button" onclick="closeMobileMenu(); openAICopilotModal()" class="touch-target w-full px-4 py-3 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-left text-xs font-bold">💬 Shop Assistant</button>
+          <button type="button" onclick="closeMobileMenu(); openHowItWorksModal()" class="touch-target w-full px-4 py-3 rounded-xl text-left text-xs font-semibold text-slate-600 dark:text-slate-300">ℹ️ How it works</button>
+        </div>
+      </div>
+      <div class="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+        <div class="text-xs text-slate-500 dark:text-slate-400" id="drawerOwnerMeta">Owner</div>
+        <button type="button" onclick="closeMobileMenu(); logout()" class="touch-target w-full py-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-bold">Sign Out</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. MODAL: VOICE BILLING & STOCK -->
+  <div id="voiceModal" role="dialog" aria-modal="true" aria-labelledby="voiceModalTitle" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="modal-panel bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div>
+          <h3 id="voiceModalTitle" class="text-base font-extrabold text-slate-900 dark:text-white">🎙️ Voice Billing &amp; Stock</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Speak naturally to create a bill or restock items</p>
+        </div>
+        <button type="button" onclick="closeVoiceModal()" aria-label="Close voice modal" class="touch-target w-11 h-11 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white font-bold text-lg">✕</button>
       </div>
 
-      <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
-        <div><b>POS Bill Example:</b> <i>"Bill 2 bags of Aashirvaad Atta and 3 packs of Tata Salt for Ramesh via UPI"</i></div>
-        <div><b>Restock Example:</b> <i>"Restock 15 packs of Surf Excel and 20 Tata Salt"</i></div>
+      <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
+        <div><b>To create a bill:</b> <i>"Bill 2 bags of Aashirvaad Atta and 3 Tata Salt for Ramesh via UPI"</i></div>
+        <div><b>To add stock:</b> <i>"Restock 15 packs of Surf Excel and 20 Tata Salt"</i></div>
       </div>
 
-      <div class="flex gap-2">
-        <button id="micToggleBtn" onclick="toggleVoiceMic()"
-          class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0">
-          <span>🎤</span> <span id="micBtnLabel">Start Speaking</span>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <button type="button" id="micToggleBtn" onclick="toggleVoiceMic()"
+          class="touch-target px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0">
+          <span aria-hidden="true">🎤</span> <span id="micBtnLabel">Start Speaking</span>
         </button>
-        <input id="voiceTranscriptInput" type="text" placeholder="Spoken command appears here (or type manually)..."
-          class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-indigo-500 outline-none" />
+        <label for="voiceTranscriptInput" class="sr-only">Voice command text</label>
+        <input id="voiceTranscriptInput" type="text" placeholder="Your spoken words appear here (or type)..."
+          class="touch-target flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs focus:ring-2 focus:ring-indigo-500 outline-none" />
       </div>
 
-      <button id="parseVoiceBtn" onclick="parseVoiceTranscript()"
-        class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">
-        Analyze Command with Groq AI →
+      <button type="button" id="parseVoiceBtn" onclick="parseVoiceTranscript()"
+        class="touch-target w-full py-3 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold">
+        Understand Command →
       </button>
 
-      <!-- Confirmation Preview Card -->
-      <div id="voicePreviewCard" class="hidden p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 text-xs">
-        <div class="flex items-center justify-between">
-          <span id="voiceActionBadge" class="px-2.5 py-1 rounded-full bg-indigo-600 text-white font-bold text-[11px]">POS BILL</span>
-          <span id="voiceMetaText" class="font-semibold text-slate-700">Customer: Walk-in • UPI</span>
+      <div id="voicePreviewCard" class="hidden p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 space-y-3 text-xs">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <span id="voiceActionBadge" class="px-2.5 py-1 rounded-full bg-indigo-600 text-white font-bold text-[11px]">NEW BILL</span>
+          <span id="voiceMetaText" class="font-semibold text-slate-700 dark:text-slate-300">Customer: Walk-in • UPI</span>
         </div>
-        <div id="voiceParsedItemsList" class="space-y-1.5 bg-white p-3 rounded-xl border border-indigo-100"></div>
-        <button id="confirmVoiceActionBtn" onclick="executeVoiceAction()"
-          class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md">
-          Confirm &amp; Execute Action ✓
+        <div id="voiceParsedItemsList" class="space-y-1.5 bg-white dark:bg-slate-900 p-3 rounded-xl border border-indigo-100 dark:border-indigo-900"></div>
+        <button type="button" id="confirmVoiceActionBtn" onclick="executeVoiceAction()"
+          class="touch-target w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm">
+          Confirm &amp; Save ✓
         </button>
       </div>
     </div>
   </div>
 
-  <!-- 4. MODAL: OPTION 3 - AI SUPPLIER BILL / INVOICE OCR SCANNER -->
-  <div id="ocrModal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-    <div class="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+  <!-- 4. MODAL: SCAN SUPPLIER BILL -->
+  <div id="ocrModal" role="dialog" aria-modal="true" aria-labelledby="ocrModalTitle" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="modal-panel bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
         <div>
-          <h3 class="text-base font-extrabold text-slate-900">📸 AI Supplier Bill / Invoice OCR Scanner</h3>
-          <p class="text-[11px] text-slate-500">Upload or snap a supplier purchase bill — Groq Vision extracts items &amp; updates stock</p>
+          <h3 id="ocrModalTitle" class="text-base font-extrabold text-slate-900 dark:text-white">📸 Scan Supplier Purchase Bill</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Upload a photo of a wholesale bill to update your shop stock automatically</p>
         </div>
-        <button onclick="closeOcrModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
+        <button type="button" onclick="closeOcrModal()" aria-label="Close scanner modal" class="touch-target w-11 h-11 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white font-bold text-lg">✕</button>
       </div>
 
-      <div class="p-4 rounded-2xl border-2 border-dashed border-amber-300 bg-amber-50/50 text-center space-y-2">
-        <input id="ocrFileInput" type="file" accept="image/*" onchange="handleOcrFileSelect(event)" class="text-xs file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-amber-600 file:text-white hover:file:bg-amber-700" />
-        <p class="text-[11px] text-slate-500">Supports printed supplier bills, wholesale invoices, or handwritten stock lists (JPG/PNG)</p>
+      <div class="p-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-center space-y-2">
+        <label for="ocrFileInput" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Choose bill photo (JPG or PNG)</label>
+        <input id="ocrFileInput" type="file" accept="image/*" onchange="handleOcrFileSelect(event)"
+          class="text-xs file:mr-3 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700" />
+        <p class="text-[11px] text-slate-500 dark:text-slate-400">Works with printed supplier invoices or clear handwritten lists</p>
       </div>
 
-      <img id="ocrImagePreview" class="hidden max-h-44 mx-auto rounded-xl border border-slate-200 object-contain" />
+      <img id="ocrImagePreview" alt="Uploaded supplier bill preview" class="hidden max-h-44 mx-auto rounded-xl border border-slate-200 dark:border-slate-700 object-contain" />
 
-      <button id="runOcrBtn" onclick="scanInvoiceWithAI()" disabled
-        class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-bold">
-        Extract Items with Groq Vision OCR →
+      <button type="button" id="runOcrBtn" onclick="scanInvoiceWithAI()" disabled
+        class="touch-target w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold transition">
+        Read Items from Bill →
       </button>
 
       <div id="ocrResultsBox" class="hidden space-y-3">
-        <div class="text-xs font-extrabold text-slate-800">Extracted Line Items (Review Before Adding to SQLite):</div>
+        <div class="text-xs font-extrabold text-slate-800 dark:text-slate-200">Items Found (Review Before Saving):</div>
         <div id="ocrItemsTable" class="space-y-2 text-xs"></div>
-        <button id="applyOcrBtn" onclick="applyOcrItemsToInventory()"
-          class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md">
-          Add / Restock All Scanned Items in Inventory ✓
+        <button type="button" id="applyOcrBtn" onclick="applyOcrItemsToInventory()"
+          class="touch-target w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">
+          Update Shop Stock ✓
         </button>
       </div>
     </div>
   </div>
 
-  <!-- 5. MODAL: ADD PRODUCT TO INVENTORY -->
-  <div id="addProductModal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+  <!-- 5. MODAL: ADD PRODUCT -->
+  <div id="addProductModal" role="dialog" aria-modal="true" aria-labelledby="addProductModalTitle" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="modal-panel bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-base font-extrabold text-slate-900">Add New Product to Shop</h3>
-        <button onclick="closeAddProductModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
+        <h3 id="addProductModalTitle" class="text-base font-extrabold text-slate-900 dark:text-white">Add New Product</h3>
+        <button type="button" onclick="closeAddProductModal()" aria-label="Close add product modal" class="touch-target w-11 h-11 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white font-bold text-lg">✕</button>
       </div>
       <form onsubmit="handleAddProduct(event)" class="space-y-3.5 text-xs">
         <div>
-          <label class="block font-bold text-slate-700 mb-1">Product Name</label>
+          <label for="newProdName" class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Product Name</label>
           <input id="newProdName" type="text" required placeholder="e.g., Amul Taaza Milk (1L)"
-            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 outline-none" />
+            class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Category</label>
+            <label for="newProdCategory" class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Category</label>
             <input id="newProdCategory" type="text" value="Groceries"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 outline-none" />
+              class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Unit</label>
+            <label for="newProdUnit" class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Unit</label>
             <input id="newProdUnit" type="text" value="Pack"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 outline-none" />
+              class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
         </div>
         <div class="grid grid-cols-3 gap-3">
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Price (₹)</label>
-            <input id="newProdPrice" type="number" step="0.01" required placeholder="54"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 outline-none" />
+            <label for="newProdPrice" class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Price (₹)</label>
+            <input id="newProdPrice" type="number" step="0.01" min="0.01" required placeholder="54"
+              class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">GST Slab (%)</label>
-            <select id="newProdGst" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white outline-none">
+            <label for="newProdGst" class="block font-bold text-slate-700 dark:text-slate-300 mb-1">GST (%)</label>
+            <select id="newProdGst" class="touch-target w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 outline-none focus:ring-2 focus:ring-indigo-500">
               <option value="0">0%</option>
               <option value="5" selected>5%</option>
               <option value="12">12%</option>
@@ -537,67 +753,68 @@
             </select>
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Opening Stock</label>
-            <input id="newProdStock" type="number" required placeholder="25"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 outline-none" />
+            <label for="newProdStock" class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Opening Stock</label>
+            <input id="newProdStock" type="number" min="0" required placeholder="25"
+              class="touch-target w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
         </div>
-        <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
-          Save Product to SQLite Database
+        <button type="submit" class="touch-target w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+          Save Product
         </button>
       </form>
     </div>
   </div>
 
-  <!-- 6. MODAL: GROQ LLM + PYTORCH LSTM AI COPILOT -->
-  <div id="aiCopilotModal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-    <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 flex flex-col max-h-[85vh]">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-200">
+  <!-- 6. MODAL: SHOP ASSISTANT -->
+  <div id="aiCopilotModal" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="modal-panel bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[85vh]">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <h3 class="text-sm font-extrabold text-slate-900">VyaparPlus AI Copilot (Groq GPT-OSS-120B)</h3>
-          <p class="text-[11px] text-slate-500">Grounded in live SQLite inventory &amp; PyTorch LSTM predictions</p>
+          <h3 id="aiModalTitle" class="text-sm font-extrabold text-slate-900 dark:text-white">💬 Shop Assistant</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Ask about low stock, what to reorder, or GST totals</p>
         </div>
-        <button onclick="closeAICopilotModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
+        <button type="button" onclick="closeAICopilotModal()" aria-label="Close shop assistant" class="touch-target w-11 h-11 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white font-bold text-lg">✕</button>
       </div>
 
       <div class="flex flex-wrap gap-1.5 my-3">
-        <button onclick="sendQuickPrompt('Which items are critically low and how much should I reorder tomorrow?')"
-          class="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold border border-amber-200">
-          ⚠️ Stockout &amp; Restock Plan
+        <button type="button" onclick="sendQuickPrompt('Which items are running low and how much should I reorder tomorrow?')"
+          class="touch-target px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 text-amber-800 dark:text-amber-300 text-xs font-bold border border-amber-200 dark:border-amber-800">
+          ⚠️ What to reorder?
         </button>
-        <button onclick="sendQuickPrompt('Summarize my total billed revenue, GST collected, and highest-value stock items.')"
-          class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold border border-indigo-200">
-          📊 Revenue &amp; GST Summary
+        <button type="button" onclick="sendQuickPrompt('Summarize my total sales, GST collected, and highest-value items.')"
+          class="touch-target px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 text-indigo-800 dark:text-indigo-300 text-xs font-bold border border-indigo-200 dark:border-indigo-800">
+          📊 Sales &amp; GST summary
         </button>
-        <button onclick="sendQuickPrompt('Give 3 practical tips to reduce stockouts in my shop using today’s LSTM forecast.')"
-          class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold border border-emerald-200">
-          💡 Worker Action Guide
+        <button type="button" onclick="sendQuickPrompt('Give 3 practical tips to avoid running out of popular items this week.')"
+          class="touch-target px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 text-xs font-bold border border-emerald-200 dark:border-emerald-800">
+          💡 Stock tips
         </button>
       </div>
 
-      <div id="aiChatHistory" class="flex-1 overflow-y-auto space-y-3 p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs min-h-[220px]">
-        <div class="p-3 rounded-xl bg-white border border-slate-200 text-slate-700">
-          Namaste! Ask me anything about your live shelf stock, PyTorch LSTM tomorrow demand, or GST calculations.
+      <div id="aiChatHistory" class="flex-1 overflow-y-auto space-y-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs min-h-[220px]">
+        <div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200">
+          Namaste! Ask me what to reorder tomorrow, how much GST you collected, or any question about your shop.
         </div>
       </div>
 
       <form onsubmit="handleAIChat(event)" class="mt-3 flex gap-2">
-        <input id="aiPromptInput" type="text" required placeholder="Ask about stock, restock, or GST..."
-          class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-indigo-500 outline-none" />
-        <button type="submit" id="aiSendBtn" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">
-          Ask AI
+        <label for="aiPromptInput" class="sr-only">Ask shop assistant</label>
+        <input id="aiPromptInput" type="text" required placeholder="Ask about stock, reorder, or sales..."
+          class="touch-target flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs focus:ring-2 focus:ring-indigo-500 outline-none" />
+        <button type="submit" id="aiSendBtn" class="touch-target px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+          Ask
         </button>
       </form>
     </div>
   </div>
 
   <!-- 7. MODAL: PRINTABLE GST TAX INVOICE RECEIPT -->
-  <div id="receiptModal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-      <div id="receiptPrintArea" class="space-y-3 text-xs">
+  <div id="receiptModal" role="dialog" aria-modal="true" aria-labelledby="recShopName" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="modal-panel bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+      <div id="receiptPrintArea" class="space-y-3 text-xs bg-white text-slate-900 p-3 rounded-2xl">
         <div class="text-center border-b border-dashed border-slate-300 pb-3">
           <div id="recShopName" class="text-base font-extrabold text-slate-900">Shop Name</div>
-          <div class="text-[11px] text-slate-500">GST Tax Invoice • Powered by VyaparPlus Pro</div>
+          <div class="text-[11px] text-slate-500">GST Tax Invoice • VyaparPlus Pro</div>
         </div>
         <div class="flex justify-between text-slate-600">
           <span id="recInvoiceNo" class="font-bold text-slate-900">VP-0000</span>
@@ -618,44 +835,129 @@
         </div>
       </div>
       <div class="mt-5 flex gap-2">
-        <button onclick="window.print()" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+        <button type="button" onclick="window.print()" class="touch-target flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
           🖨️ Print Receipt
         </button>
-        <button onclick="document.getElementById('receiptModal').classList.add('hidden')" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">
+        <button type="button" onclick="closeModal('receiptModal')" class="touch-target px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold">
           Close
         </button>
       </div>
     </div>
   </div>
 
-  <!-- 8. FRONTEND APPLICATION JAVASCRIPT -->
+  <!-- 8. MODAL: HOW IT WORKS (Optional Plain + Technical Explainer) -->
+  <div id="howItWorksModal" role="dialog" aria-modal="true" aria-labelledby="hiwTitle" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="modal-panel bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 max-h-[85vh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+        <h3 id="hiwTitle" class="text-base font-extrabold text-slate-900 dark:text-white">How VyaparPlus Pro Works</h3>
+        <button type="button" onclick="closeModal('howItWorksModal')" aria-label="Close how it works" class="touch-target w-11 h-11 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white font-bold text-lg">✕</button>
+      </div>
+      <div class="space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          <div class="font-bold text-slate-900 dark:text-white mb-1">1. Demand &amp; Stockout Alerts</div>
+          <p>We look at each item's past 7 days of sales to estimate tomorrow's demand and how many days of stock remain before running out.</p>
+        </div>
+        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          <div class="font-bold text-slate-900 dark:text-white mb-1">2. Voice Billing &amp; Bill Photo Scan</div>
+          <p>Spoken billing/restock requests and uploaded supplier invoice photos are matched against your catalog so you can review before saving.</p>
+        </div>
+        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          <div class="font-bold text-slate-900 dark:text-white mb-1">3. Automatic Indian GST Splitting</div>
+          <p>Every item's GST slab (0%, 5%, 12%, 18%) is automatically divided equally into CGST and SGST on invoices and receipts.</p>
+        </div>
+        <details class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
+          <summary class="font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer">Technical Details (Optional)</summary>
+          <ul class="mt-2 space-y-1 text-[11px] text-slate-500 dark:text-slate-400 list-disc pl-4">
+            <li>Forecasting engine: PyTorch LSTM neural network trained per product on 7-day rolling sales sequences, with weighted moving average fallback.</li>
+            <li>Voice &amp; Assistant: Groq LLM (`openai/gpt-oss-120b`) + Web Speech API (`en-IN`).</li>
+            <li>Supplier Bill OCR: Groq Vision (`meta-llama/llama-4-scout-17b-16e-instruct`).</li>
+            <li>Mobile verification: 2Factor.in SMS/Voice OTP gateway.</li>
+          </ul>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- 9. APPLICATION JAVASCRIPT -->
   <script>
     let currentOwner = null;
     let dashboardData = null;
     let posCart = [];
     let lstmChartInstance = null;
 
-    // Voice & OCR state
     let speechRec = null;
     let isRecording = false;
     let parsedVoicePayload = null;
     let ocrBase64Image = null;
     let scannedOcrItems = [];
 
+    function updateThemeIcons() {
+      const isDark = document.documentElement.classList.contains('dark');
+      document.querySelectorAll('.theme-icon').forEach(el => {
+        el.textContent = isDark ? '☀️' : '🌙';
+      });
+    }
+    updateThemeIcons();
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem('vp_theme', isDark ? 'dark' : 'light');
+      updateThemeIcons();
+      if (dashboardData) renderChart(dashboardData.products);
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-rose-600 text-white',
+        warning: 'bg-amber-500 text-slate-950',
+        info: 'bg-slate-900 dark:bg-slate-800 text-white border border-slate-700'
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-2xl text-xs font-bold shadow-lg flex items-center justify-between gap-3 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<span>${escapeHtml(message)}</span><button type="button" aria-label="Dismiss notification" class="opacity-80 hover:opacity-100 font-bold" onclick="this.parentElement.remove()">✕</button>`;
+      container.appendChild(toast);
+      setTimeout(() => toast.remove(), 4500);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['voiceModal', 'ocrModal', 'addProductModal', 'aiCopilotModal', 'receiptModal', 'howItWorksModal', 'mobileMenuDrawer'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el && !el.classList.contains('hidden')) {
+            if (id === 'voiceModal') closeVoiceModal();
+            else el.classList.add('hidden');
+          }
+        });
+      }
+    });
+
+    function openHowItWorksModal() { document.getElementById('howItWorksModal').classList.remove('hidden'); }
+    function openMobileMenu() { document.getElementById('mobileMenuDrawer').classList.remove('hidden'); }
+    function closeMobileMenu() { document.getElementById('mobileMenuDrawer').classList.add('hidden'); }
+
     async function parseSafeJson(res) {
       const text = await res.text();
-      try {
-        return JSON.parse(text);
-      } catch {
-        throw new Error(text || `Server error (${res.status})`);
-      }
+      try { return JSON.parse(text); }
+      catch { throw new Error(text || `Server error (${res.status})`); }
     }
 
     function showAuthAlert(msg, isError = true) {
       const box = document.getElementById('authAlert');
       box.textContent = msg;
-      box.className = `mb-4 p-3 rounded-xl text-xs font-semibold ${
-        isError ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+      box.className = `mb-5 p-3.5 rounded-xl text-xs font-semibold ${
+        isError
+          ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+          : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
       }`;
       box.classList.remove('hidden');
     }
@@ -663,20 +965,14 @@
     function switchAuthTab(tab) {
       document.getElementById('authAlert').classList.add('hidden');
       const isLogin = tab === 'login';
-      document.getElementById('loginForm').classList.toggle('hidden', !isLogin);
-      document.getElementById('registerForm').classList.toggle('hidden', isLogin);
-      document.getElementById('tabLoginBtn').className = isLogin
-        ? 'px-4 py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm'
-        : 'px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900';
-      document.getElementById('tabRegisterBtn').className = !isLogin
-        ? 'px-4 py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm'
-        : 'px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900';
+      document.getElementById('loginView').classList.toggle('hidden', !isLogin);
+      document.getElementById('registerView').classList.toggle('hidden', isLogin);
     }
 
     async function sendRealOTP() {
       const mobile = document.getElementById('regMobile').value.trim();
-      if (mobile.length !== 10) {
-        showAuthAlert('Please enter a valid 10-digit Indian mobile number.');
+      if (mobile.length !== 10 || !/^\d+$/.test(mobile)) {
+        showAuthAlert('Please enter a valid 10-digit mobile number.');
         return;
       }
       const btn = document.getElementById('sendOtpBtn');
@@ -689,8 +985,7 @@
           body: JSON.stringify({ mobile })
         });
         const data = await parseSafeJson(res);
-        if (!res.ok) throw new Error(data.detail || 'Failed to send OTP');
-
+        if (!res.ok) throw new Error(data.detail || 'Could not send OTP.');
         document.getElementById('otpBox').classList.remove('hidden');
         document.getElementById('otpStatusText').textContent = data.message;
         showAuthAlert(data.message, false);
@@ -719,7 +1014,8 @@
           body: JSON.stringify(payload)
         });
         const data = await parseSafeJson(res);
-        if (!res.ok) throw new Error(data.detail || 'Registration failed');
+        if (!res.ok) throw new Error(data.detail || 'Registration failed.');
+        showToast('Shop account created!', 'success');
         enterWorkspace(data.owner);
       } catch (err) {
         showAuthAlert(err.message);
@@ -728,21 +1024,26 @@
 
     async function handleLogin(e) {
       e.preventDefault();
-      const payload = {
-        mobile: document.getElementById('loginMobile').value.trim(),
-        password: document.getElementById('loginPassword').value
-      };
+      const btn = document.getElementById('loginSubmitBtn');
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            mobile: document.getElementById('loginMobile').value.trim(),
+            password: document.getElementById('loginPassword').value
+          })
         });
         const data = await parseSafeJson(res);
-        if (!res.ok) throw new Error(data.detail || 'Invalid credentials');
+        if (!res.ok) throw new Error(data.detail || 'Invalid mobile number or password.');
         enterWorkspace(data.owner);
       } catch (err) {
         showAuthAlert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sign In →';
       }
     }
 
@@ -754,7 +1055,8 @@
           body: JSON.stringify({ business_type: businessType })
         });
         const data = await parseSafeJson(res);
-        if (!res.ok) throw new Error(data.detail || 'Demo login failed');
+        if (!res.ok) throw new Error(data.detail || 'Could not open demo shop.');
+        showToast(`Loaded ${businessType} demo shop`, 'success');
         enterWorkspace(data.owner);
       } catch (err) {
         showAuthAlert(err.message);
@@ -767,80 +1069,85 @@
       document.getElementById('appShell').classList.remove('hidden');
       document.getElementById('sidebarShopName').textContent = owner.business_name;
       document.getElementById('sidebarOwnerMeta').textContent = `${owner.owner_name} • +91-${owner.mobile}`;
+      document.getElementById('mobileShopName').textContent = owner.business_name;
+      document.getElementById('mobileShopBadge').textContent = owner.business_type;
+      document.getElementById('drawerOwnerMeta').textContent = `${owner.owner_name} • +91-${owner.mobile}`;
       document.getElementById('businessTypeBadge').textContent = owner.business_type;
+      showSection('dashboard');
       loadDashboard();
     }
 
     function logout() {
       currentOwner = null;
+      dashboardData = null;
       posCart = [];
       document.getElementById('appShell').classList.add('hidden');
       document.getElementById('authScreen').classList.remove('hidden');
     }
 
     function showSection(sec) {
-      ['dashboard', 'pos', 'inventory', 'ledger'].forEach(s => {
+      const sections = ['dashboard', 'pos', 'inventory', 'ledger'];
+      sections.forEach(s => {
         document.getElementById(`sec-${s}`).classList.toggle('hidden', s !== sec);
-        document.getElementById(`nav-${s}`).className = s === sec
-          ? 'nav-active w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition'
-          : 'nav-idle w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition';
+        const navBtn = document.getElementById(`nav-${s}`);
+        if (navBtn) {
+          navBtn.setAttribute('aria-current', s === sec ? 'page' : 'false');
+          navBtn.className = s === sec
+            ? 'touch-target w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white transition'
+            : 'touch-target w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition';
+        }
+        const mnavBtn = document.getElementById(`mnav-${s}`);
+        if (mnavBtn) {
+          mnavBtn.className = s === sec
+            ? 'touch-target flex flex-col items-center justify-center rounded-xl py-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60'
+            : 'touch-target flex flex-col items-center justify-center rounded-xl py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400';
+        }
       });
       const titles = {
-        dashboard: 'Executive Dashboard',
-        pos: 'Billing & POS Terminal',
-        inventory: 'Inventory & LSTM AI',
-        ledger: 'Sales & GST Ledger'
+        dashboard: 'Home Overview',
+        pos: 'Create Bill (POS)',
+        inventory: 'Stock & Forecast',
+        ledger: 'Sales & GST Bills'
       };
       document.getElementById('pageTitle').textContent = titles[sec];
     }
 
     async function loadDashboard() {
       if (!currentOwner) return;
-      const res = await fetch(`/api/dashboard/${currentOwner.id}`);
-      dashboardData = await parseSafeJson(res);
-      renderDashboardUI();
+      const skel = document.getElementById('dashboardSkeleton');
+      if (!dashboardData) skel.classList.remove('hidden');
+      try {
+        const res = await fetch(`/api/dashboard/${currentOwner.id}`);
+        dashboardData = await parseSafeJson(res);
+        if (!res.ok) throw new Error(dashboardData.detail || 'Could not load shop data.');
+        renderDashboardUI();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        skel.classList.add('hidden');
+      }
     }
 
-    function renderDashboardUI() {
-      const { kpis, products, invoices } = dashboardData;
-
-      document.getElementById('kpiRevenue').textContent = `₹${kpis.total_revenue.toLocaleString('en-IN')}`;
-      document.getElementById('kpiInvoices').textContent = kpis.invoice_count;
-      document.getElementById('kpiGstTotal').textContent = `₹${kpis.total_gst_collected.toLocaleString('en-IN')} CGST+SGST`;
-      document.getElementById('kpiInventoryVal').textContent = `₹${kpis.inventory_value.toLocaleString('en-IN')}`;
-      document.getElementById('kpiSkuCount').textContent = `${kpis.total_skus} Active SKUs`;
-      document.getElementById('kpiWarnings').textContent = kpis.stockout_warnings;
-
-      const restockDiv = document.getElementById('priorityRestockList');
-      restockDiv.innerHTML = products.map(p => `
-        <div class="p-3 rounded-xl border ${p.status !== 'Healthy' ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'} flex items-center justify-between gap-2">
-          <div>
-            <div class="text-xs font-bold text-slate-900">${p.name}</div>
-            <div class="text-[11px] text-slate-600 mt-0.5">
-              Stock: <b>${p.stock_qty} ${p.unit}</b> • LSTM: ${p.predicted_tomorrow}/day (${p.days_until_stockout}d left)
-            </div>
-          </div>
-          <button onclick="quickRestock(${p.id}, 10)" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-indigo-600 text-white text-[11px] font-bold shrink-0">
-            +10 Stock
-          </button>
-        </div>
-      `).join('');
-
+    function renderChart(products) {
       const ctx = document.getElementById('lstmChart').getContext('2d');
       if (lstmChartInstance) lstmChartInstance.destroy();
+      const isDark = document.documentElement.classList.contains('dark');
+      const textColor = isDark ? '#cbd5e1' : '#475569';
+      const gridColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(148,163,184,0.2)';
+
       lstmChartInstance = new Chart(ctx, {
         type: 'bar',
         data: {
           labels: products.map(p => p.name.split(' ').slice(0, 2).join(' ')),
           datasets: [
             {
-              label: 'Actual Shelf Stock',
+              label: 'Current Stock',
               data: products.map(p => p.stock_qty),
               backgroundColor: '#4f46e5',
               borderRadius: 6
             },
             {
-              label: 'LSTM Tomorrow Forecast',
+              label: "Tomorrow's Expected Demand",
               data: products.map(p => p.predicted_tomorrow),
               backgroundColor: '#10b981',
               borderRadius: 6
@@ -850,128 +1157,225 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { position: 'bottom', labels: { font: { size: 11, weight: 'bold' } } } },
-          scales: { y: { beginAtZero: true } }
+          plugins: {
+            legend: { position: 'bottom', labels: { color: textColor, font: { size: 11, weight: 'bold' } } }
+          },
+          scales: {
+            x: { ticks: { color: textColor }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } }
+          }
         }
       });
+    }
+
+    function renderDashboardUI() {
+      const { kpis, products, invoices } = dashboardData;
+      const hasProducts = products.length > 0;
+      const hasInvoices = invoices.length > 0;
+
+      document.getElementById('kpiRevenue').textContent = hasInvoices ? `₹${kpis.total_revenue.toLocaleString('en-IN')}` : 'No sales yet';
+      document.getElementById('kpiRevenueSub').textContent = hasInvoices ? 'All bills recorded' : 'Create your first bill';
+      document.getElementById('kpiInvoices').textContent = hasInvoices ? kpis.invoice_count : '—';
+      document.getElementById('kpiGstTotal').textContent = hasInvoices ? `₹${kpis.total_gst_collected.toLocaleString('en-IN')} CGST+SGST` : 'CGST & SGST auto-split';
+      document.getElementById('kpiInventoryVal').textContent = hasProducts ? `₹${kpis.inventory_value.toLocaleString('en-IN')}` : '—';
+      document.getElementById('kpiSkuCount').textContent = hasProducts ? `${kpis.total_skus} products in shop` : 'Add your first product';
+      document.getElementById('kpiWarnings').textContent = hasProducts ? kpis.stockout_warnings : '—';
+
+      document.getElementById('emptyShopBanner').classList.toggle('hidden', hasProducts);
+      document.getElementById('overviewMainGrid').classList.toggle('hidden', !hasProducts);
+
+      const lowItems = products.filter(p => p.status !== 'Healthy');
+      const restockDiv = document.getElementById('priorityRestockList');
+      if (!hasProducts) {
+        restockDiv.innerHTML = '';
+      } else if (!lowItems.length) {
+        restockDiv.innerHTML = `
+          <div class="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+            ✓ All products have healthy stock levels right now.
+          </div>`;
+      } else {
+        restockDiv.innerHTML = lowItems.map(p => `
+          <div class="p-3 rounded-xl border bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-slate-900 dark:text-white truncate">${escapeHtml(p.name)}</div>
+              <div class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                <b>${p.stock_qty} ${escapeHtml(p.unit)}</b> left • Runs out in ~${p.days_until_stockout} days
+              </div>
+            </div>
+            <button type="button" onclick="quickRestock(${p.id}, 10)" class="touch-target px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0">
+              +10 Stock
+            </button>
+          </div>
+        `).join('');
+      }
+
+      if (hasProducts) renderChart(products);
+
+      const emptyBillsHtml = `
+        <div class="p-6 text-center rounded-2xl bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-300 dark:border-slate-700">
+          <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">No bills created yet.</p>
+          <button type="button" onclick="showSection('pos')" class="touch-target mt-3 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+            + Create your first GST bill
+          </button>
+        </div>`;
 
       document.getElementById('recentInvoicesBody').innerHTML = invoices.slice(0, 5).map(inv => `
         <tr>
-          <td class="py-2.5 px-3 font-bold text-indigo-600">${inv.invoice_no}</td>
-          <td class="py-2.5 px-3">${inv.customer_name}</td>
-          <td class="py-2.5 px-3 text-slate-600">${inv.items_summary}</td>
-          <td class="py-2.5 px-3">₹${(inv.cgst + inv.sgst).toFixed(2)}</td>
-          <td class="py-2.5 px-3 font-extrabold text-slate-900">₹${inv.grand_total.toFixed(2)}</td>
+          <td class="py-3 px-3 font-bold text-indigo-600 dark:text-indigo-400">${escapeHtml(inv.invoice_no)}</td>
+          <td class="py-3 px-3">${escapeHtml(inv.customer_name)}</td>
+          <td class="py-3 px-3 text-slate-600 dark:text-slate-300">${escapeHtml(inv.items_summary)}</td>
+          <td class="py-3 px-3">₹${(inv.cgst + inv.sgst).toFixed(2)}</td>
+          <td class="py-3 px-3 text-right font-extrabold text-slate-900 dark:text-white">₹${inv.grand_total.toFixed(2)}</td>
         </tr>
-      `).join('') || `<tr><td colspan="5" class="py-4 text-center text-slate-400">No invoices billed yet.</td></tr>`;
+      `).join('') || `<tr><td colspan="5" class="py-6 text-center text-slate-400">No bills created yet. <button type="button" onclick="showSection('pos')" class="text-indigo-600 dark:text-indigo-400 font-bold underline ml-1">Create first bill</button></td></tr>`;
+
+      document.getElementById('recentInvoicesCards').innerHTML = invoices.slice(0, 5).map(inv => `
+        <div class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1.5 text-xs">
+          <div class="flex justify-between items-center">
+            <span class="font-bold text-indigo-600 dark:text-indigo-400">${escapeHtml(inv.invoice_no)}</span>
+            <span class="font-extrabold text-slate-900 dark:text-white">₹${inv.grand_total.toFixed(2)}</span>
+          </div>
+          <div class="text-slate-600 dark:text-slate-300 font-medium">${escapeHtml(inv.customer_name)} • ${escapeHtml(inv.payment_mode)}</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(inv.items_summary)}</div>
+        </div>
+      `).join('') || emptyBillsHtml;
 
       document.getElementById('fullLedgerBody').innerHTML = invoices.map(inv => `
         <tr>
-          <td class="py-3 px-3 font-bold text-indigo-600">${inv.invoice_no}</td>
-          <td class="py-3 px-3 text-slate-500">${inv.created_at}</td>
-          <td class="py-3 px-3">${inv.customer_name} (${inv.payment_mode})</td>
-          <td class="py-3 px-3">${inv.items_summary}</td>
+          <td class="py-3 px-3 font-bold text-indigo-600 dark:text-indigo-400">${escapeHtml(inv.invoice_no)}</td>
+          <td class="py-3 px-3 text-slate-500 dark:text-slate-400">${escapeHtml(inv.created_at)}</td>
+          <td class="py-3 px-3">${escapeHtml(inv.customer_name)} (${escapeHtml(inv.payment_mode)})</td>
+          <td class="py-3 px-3">${escapeHtml(inv.items_summary)}</td>
           <td class="py-3 px-3">₹${inv.subtotal.toFixed(2)}</td>
           <td class="py-3 px-3">₹${(inv.cgst + inv.sgst).toFixed(2)}</td>
           <td class="py-3 px-3 font-extrabold">₹${inv.grand_total.toFixed(2)}</td>
-          <td class="py-3 px-3">
-            <button onclick='openReceipt(${JSON.stringify(inv)})' class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">
+          <td class="py-3 px-3 text-right">
+            <button type="button" onclick='openReceipt(${JSON.stringify(inv)})' class="touch-target px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold">
               View
             </button>
           </td>
         </tr>
-      `).join('') || `<tr><td colspan="8" class="py-6 text-center text-slate-400">No bills recorded yet.</td></tr>`;
+      `).join('') || `<tr><td colspan="8" class="py-8 text-center text-slate-400">No bills recorded yet.</td></tr>`;
+
+      document.getElementById('fullLedgerCards').innerHTML = invoices.map(inv => `
+        <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2 text-xs">
+          <div class="flex justify-between items-start gap-2">
+            <div>
+              <div class="font-bold text-indigo-600 dark:text-indigo-400">${escapeHtml(inv.invoice_no)}</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(inv.created_at)}</div>
+            </div>
+            <div class="text-right">
+              <div class="text-sm font-extrabold text-slate-900 dark:text-white">₹${inv.grand_total.toFixed(2)}</div>
+              <div class="text-[11px] text-slate-500">${escapeHtml(inv.payment_mode)}</div>
+            </div>
+          </div>
+          <div class="text-slate-700 dark:text-slate-300 font-semibold">${escapeHtml(inv.customer_name)}</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(inv.items_summary)}</div>
+          <div class="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center">
+            <span class="text-[11px] text-slate-500">GST: ₹${(inv.cgst + inv.sgst).toFixed(2)}</span>
+            <button type="button" onclick='openReceipt(${JSON.stringify(inv)})' class="touch-target px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white font-bold">View Receipt</button>
+          </div>
+        </div>
+      `).join('') || emptyBillsHtml;
+
+      const emptyStockHtml = `
+        <div class="p-8 text-center rounded-2xl bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-300 dark:border-slate-700">
+          <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">No products in your shop yet.</p>
+          <button type="button" onclick="openAddProductModal()" class="touch-target mt-3 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Add your first product</button>
+        </div>`;
 
       document.getElementById('inventoryMatrixBody').innerHTML = products.map(p => `
         <tr>
           <td class="py-3 px-3">
-            <div class="font-bold text-slate-900">${p.name}</div>
-            <div class="text-[11px] text-slate-500">${p.category}</div>
+            <div class="font-bold text-slate-900 dark:text-white">${escapeHtml(p.name)}</div>
+            <div class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(p.category)}</div>
           </td>
           <td class="py-3 px-3 font-semibold">₹${p.price} <span class="text-slate-400">(${p.gst_rate}% GST)</span></td>
-          <td class="py-3 px-3 font-extrabold ${p.status !== 'Healthy' ? 'text-rose-600' : 'text-slate-900'}">${p.stock_qty} ${p.unit}</td>
-          <td class="py-3 px-3 font-bold text-indigo-600">${p.predicted_tomorrow} ${p.unit}</td>
+          <td class="py-3 px-3 font-extrabold ${p.status !== 'Healthy' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">${p.stock_qty} ${escapeHtml(p.unit)}</td>
+          <td class="py-3 px-3 font-bold text-indigo-600 dark:text-indigo-400">${p.predicted_tomorrow} ${escapeHtml(p.unit)}</td>
           <td class="py-3 px-3">
-            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${p.days_until_stockout <= 2 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
-              ${p.days_until_stockout} days
+            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${p.days_until_stockout <= 2 ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300' : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'}">
+              Runs out in ~${p.days_until_stockout} days
             </span>
           </td>
-          <td class="py-3 px-3 font-bold text-amber-700">+${p.recommended_reorder} ${p.unit}</td>
-          <td class="py-3 px-3">
-            <button onclick="quickRestock(${p.id}, 10)" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
+          <td class="py-3 px-3 font-bold text-amber-700 dark:text-amber-400">+${p.recommended_reorder} ${escapeHtml(p.unit)}</td>
+          <td class="py-3 px-3 text-right">
+            <button type="button" onclick="quickRestock(${p.id}, 10)" class="touch-target px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
               +10 Restock
             </button>
           </td>
         </tr>
-      `).join('');
+      `).join('') || `<tr><td colspan="7" class="py-8 text-center text-slate-400">No products added yet.</td></tr>`;
+
+      document.getElementById('inventoryCards').innerHTML = products.map(p => `
+        <div class="p-4 rounded-2xl border ${p.status !== 'Healthy' ? 'border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950'} space-y-2.5 text-xs">
+          <div class="flex justify-between items-start gap-2">
+            <div>
+              <div class="font-bold text-slate-900 dark:text-white text-sm">${escapeHtml(p.name)}</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(p.category)} • ₹${p.price} (+${p.gst_rate}% GST)</div>
+            </div>
+            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${p.days_until_stockout <= 2 ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300' : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'}">
+              ~${p.days_until_stockout}d left
+            </span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div><span class="text-slate-500">In Stock:</span> <b class="text-slate-900 dark:text-white">${p.stock_qty} ${escapeHtml(p.unit)}</b></div>
+            <div><span class="text-slate-500">Tomorrow's demand:</span> <b class="text-indigo-600 dark:text-indigo-400">${p.predicted_tomorrow} ${escapeHtml(p.unit)}</b></div>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Suggested order: +${p.recommended_reorder} ${escapeHtml(p.unit)}</span>
+            <button type="button" onclick="quickRestock(${p.id}, 10)" class="touch-target px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">+10 Restock</button>
+          </div>
+        </div>
+      `).join('') || emptyStockHtml;
 
       renderPosCatalog();
       renderCart();
     }
 
-    // =========================================================================
-    // OPTION 1: VOICE POS BILLING & INVENTORY RESTOCK LOGIC
-    // =========================================================================
+    // VOICE POS
     function openVoiceModal() {
       document.getElementById('voiceModal').classList.remove('hidden');
       document.getElementById('voicePreviewCard').classList.add('hidden');
       parsedVoicePayload = null;
     }
-
     function closeVoiceModal() {
       if (speechRec && isRecording) speechRec.stop();
       document.getElementById('voiceModal').classList.add('hidden');
     }
-
     function toggleVoiceMic() {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
-        alert('Speech Recognition is supported in Chrome, Edge, or Android browsers. You can also type your command directly in the box.');
+        showToast('Voice mic works in Chrome, Edge, or Android. You can also type your command.', 'warning');
         return;
       }
-
-      if (isRecording && speechRec) {
-        speechRec.stop();
-        return;
-      }
-
+      if (isRecording && speechRec) { speechRec.stop(); return; }
       speechRec = new SpeechRecognition();
       speechRec.lang = 'en-IN';
       speechRec.interimResults = true;
-      speechRec.maxAlternatives = 1;
-
       speechRec.onstart = () => {
         isRecording = true;
         document.getElementById('micBtnLabel').textContent = 'Listening...';
         document.getElementById('micToggleBtn').classList.add('animate-pulse');
       };
-
       speechRec.onresult = (event) => {
-        const text = Array.from(event.results).map(r => r[0].transcript).join('');
-        document.getElementById('voiceTranscriptInput').value = text;
+        document.getElementById('voiceTranscriptInput').value = Array.from(event.results).map(r => r[0].transcript).join('');
       };
-
-      speechRec.onerror = (event) => {
-        alert('Mic error: ' + event.error);
-      };
-
+      speechRec.onerror = (event) => showToast('Mic error: ' + event.error, 'error');
       speechRec.onend = () => {
         isRecording = false;
         document.getElementById('micBtnLabel').textContent = 'Start Speaking';
         document.getElementById('micToggleBtn').classList.remove('animate-pulse');
       };
-
       speechRec.start();
     }
 
     async function parseVoiceTranscript() {
       const transcript = document.getElementById('voiceTranscriptInput').value.trim();
-      if (!transcript) return alert('Please speak or type a command first.');
-
+      if (!transcript) return showToast('Please speak or type a command first.', 'warning');
       const btn = document.getElementById('parseVoiceBtn');
       btn.disabled = true;
-      btn.textContent = 'Parsing with Groq GPT-OSS-120B...';
-
+      btn.textContent = 'Understanding command...';
       try {
         const res = await fetch('/api/voice/parse', {
           method: 'POST',
@@ -979,35 +1383,26 @@
           body: JSON.stringify({ owner_id: currentOwner.id, transcript })
         });
         const data = await parseSafeJson(res);
-        if (!res.ok) throw new Error(data.detail || 'Voice parse failed');
-
+        if (!res.ok) throw new Error(data.detail || 'Could not understand command.');
         parsedVoicePayload = data;
         const isBill = data.action === 'create_bill';
-        document.getElementById('voiceActionBadge').textContent = isBill ? '🧾 NEW GST BILL' : '📦 INVENTORY RESTOCK';
-        document.getElementById('voiceActionBadge').className = isBill
-          ? 'px-2.5 py-1 rounded-full bg-indigo-600 text-white font-bold text-[11px]'
-          : 'px-2.5 py-1 rounded-full bg-amber-600 text-white font-bold text-[11px]';
-
+        document.getElementById('voiceActionBadge').textContent = isBill ? '🧾 NEW BILL' : '📦 RESTOCK';
         document.getElementById('voiceMetaText').textContent = isBill
           ? `Customer: ${data.customer_name} • ${data.payment_mode}`
-          : `Adding Stock to ${currentOwner.business_name}`;
-
+          : `Adding stock to ${currentOwner.business_name}`;
         document.getElementById('voiceParsedItemsList').innerHTML = data.items.map(it => `
-          <div class="flex justify-between items-center py-1 border-b border-slate-100 last:border-0">
-            <span class="font-bold text-slate-900">${it.name}</span>
-            <span class="font-semibold text-indigo-700">${isBill ? `${it.qty} × ₹${it.price}` : `+${it.qty} ${it.unit}`}</span>
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+            <span class="font-bold text-slate-900 dark:text-white">${escapeHtml(it.name)}</span>
+            <span class="font-semibold text-indigo-600 dark:text-indigo-400">${isBill ? `${it.qty} × ₹${it.price}` : `+${it.qty} ${escapeHtml(it.unit)}`}</span>
           </div>
         `).join('');
-
-        document.getElementById('confirmVoiceActionBtn').textContent = isBill
-          ? 'Confirm & Generate GST Invoice ✓'
-          : 'Confirm & Restock Inventory ✓';
+        document.getElementById('confirmVoiceActionBtn').textContent = isBill ? 'Confirm & Create Bill ✓' : 'Confirm & Add Stock ✓';
         document.getElementById('voicePreviewCard').classList.remove('hidden');
       } catch (err) {
-        alert(err.message);
+        showToast(err.message, 'error');
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Analyze Command with Groq AI →';
+        btn.textContent = 'Understand Command →';
       }
     }
 
@@ -1015,8 +1410,7 @@
       if (!parsedVoicePayload) return;
       const btn = document.getElementById('confirmVoiceActionBtn');
       btn.disabled = true;
-      btn.textContent = 'Executing...';
-
+      btn.textContent = 'Saving...';
       try {
         if (parsedVoicePayload.action === 'create_bill') {
           const res = await fetch('/api/invoices', {
@@ -1030,10 +1424,11 @@
             })
           });
           const data = await parseSafeJson(res);
-          if (!res.ok) throw new Error(data.detail || 'Billing failed');
+          if (!res.ok) throw new Error(data.detail || 'Billing failed.');
           closeVoiceModal();
           await loadDashboard();
           openReceipt(data.invoice);
+          showToast('Bill created via voice!', 'success');
         } else {
           for (const item of parsedVoicePayload.items) {
             await fetch(`/api/products/${item.product_id}/restock`, {
@@ -1044,27 +1439,22 @@
           }
           closeVoiceModal();
           await loadDashboard();
-          alert('Inventory restocked via Voice Command!');
+          showToast('Stock updated via voice!', 'success');
         }
       } catch (err) {
-        alert(err.message);
+        showToast(err.message, 'error');
       } finally {
         btn.disabled = false;
       }
     }
 
-    // =========================================================================
-    // OPTION 3: AI SUPPLIER BILL / INVOICE OCR SCANNER LOGIC
-    // =========================================================================
+    // OCR SCANNER
     function openOcrModal() {
       document.getElementById('ocrModal').classList.remove('hidden');
       document.getElementById('ocrResultsBox').classList.add('hidden');
       scannedOcrItems = [];
     }
-
-    function closeOcrModal() {
-      document.getElementById('ocrModal').classList.add('hidden');
-    }
+    function closeOcrModal() { document.getElementById('ocrModal').classList.add('hidden'); }
 
     function handleOcrFileSelect(event) {
       const file = event.target.files[0];
@@ -1084,8 +1474,7 @@
       if (!ocrBase64Image) return;
       const btn = document.getElementById('runOcrBtn');
       btn.disabled = true;
-      btn.textContent = 'Scanning Bill with Groq Vision AI...';
-
+      btn.textContent = 'Reading items from bill...';
       try {
         const res = await fetch('/api/ocr/scan-invoice', {
           method: 'POST',
@@ -1093,25 +1482,23 @@
           body: JSON.stringify({ owner_id: currentOwner.id, image_base64: ocrBase64Image })
         });
         const data = await parseSafeJson(res);
-        if (!res.ok) throw new Error(data.detail || 'OCR scan failed');
-
+        if (!res.ok) throw new Error(data.detail || 'Could not read bill image.');
         scannedOcrItems = data.items;
         document.getElementById('ocrItemsTable').innerHTML = scannedOcrItems.map(it => `
-          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
             <div>
-              <div class="font-bold text-slate-900">${it.name}</div>
-              <div class="text-[11px] text-slate-500">Price: ₹${it.price} • GST: ${it.gst_rate}% • ${it.product_id ? 'Matched Existing SKU' : 'New SKU'}</div>
+              <div class="font-bold text-slate-900 dark:text-white">${escapeHtml(it.name)}</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">₹${it.price} • ${it.gst_rate}% GST • ${it.product_id ? 'Matched in shop' : 'New product'}</div>
             </div>
-            <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-extrabold">+${it.qty} ${it.unit || 'Unit'}</span>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-extrabold">+${it.qty} ${escapeHtml(it.unit || 'Unit')}</span>
           </div>
         `).join('');
-
         document.getElementById('ocrResultsBox').classList.remove('hidden');
       } catch (err) {
-        alert(err.message);
+        showToast(err.message, 'error');
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Extract Items with Groq Vision OCR →';
+        btn.textContent = 'Read Items from Bill →';
       }
     }
 
@@ -1119,8 +1506,7 @@
       if (!scannedOcrItems.length) return;
       const btn = document.getElementById('applyOcrBtn');
       btn.disabled = true;
-      btn.textContent = 'Updating SQLite Inventory...';
-
+      btn.textContent = 'Updating stock...';
       try {
         const res = await fetch('/api/ocr/apply-inventory', {
           method: 'POST',
@@ -1128,36 +1514,49 @@
           body: JSON.stringify({ owner_id: currentOwner.id, items: scannedOcrItems })
         });
         const data = await parseSafeJson(res);
-        if (!res.ok) throw new Error(data.detail || 'Failed to apply scanned items');
-
+        if (!res.ok) throw new Error(data.detail || 'Could not update stock.');
         closeOcrModal();
         await loadDashboard();
-        alert(`Inventory updated! Restocked ${data.updated_count} existing items & added ${data.created_count} new SKUs.`);
+        showToast(`Updated ${data.updated_count} items and added ${data.created_count} new products!`, 'success');
       } catch (err) {
-        alert(err.message);
+        showToast(err.message, 'error');
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Add / Restock All Scanned Items in Inventory ✓';
+        btn.textContent = 'Update Shop Stock ✓';
       }
     }
 
-    // =========================================================================
-    // STANDARD POS CART, RECEIPT & AI COPILOT FUNCTIONS
-    // =========================================================================
+    // POS CATALOG & CART
     function renderPosCatalog() {
       if (!dashboardData) return;
       const q = (document.getElementById('posSearch').value || '').toLowerCase();
-      const filtered = dashboardData.products.filter(p => p.name.toLowerCase().includes(q));
-      document.getElementById('posProductGrid').innerHTML = filtered.map(p => `
-        <button onclick="addToCart(${p.id})" ${p.stock_qty <= 0 ? 'disabled' : ''}
-          class="text-left p-3.5 rounded-2xl border border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/40 transition disabled:opacity-40">
+      const filtered = dashboardData.products.filter(p => p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q));
+      const grid = document.getElementById('posProductGrid');
+
+      if (!dashboardData.products.length) {
+        grid.innerHTML = `
+          <div class="sm:col-span-2 p-8 text-center rounded-2xl bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-300 dark:border-slate-700">
+            <p class="text-xs text-slate-500 dark:text-slate-400">Your shelf is empty. Add products before billing.</p>
+            <button type="button" onclick="openAddProductModal()" class="touch-target mt-3 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Add your first product</button>
+          </div>`;
+        return;
+      }
+
+      if (!filtered.length) {
+        grid.innerHTML = `<div class="sm:col-span-2 p-6 text-center text-xs text-slate-400">No items match "${escapeHtml(q)}".</div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(p => `
+        <button type="button" onclick="addToCart(${p.id})" ${p.stock_qty <= 0 ? 'disabled' : ''}
+          class="touch-target text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 transition disabled:opacity-40">
           <div class="flex justify-between items-start gap-2">
-            <div class="font-bold text-xs text-slate-900">${p.name}</div>
-            <span class="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-bold text-slate-600">${p.gst_rate}% GST</span>
+            <div class="font-bold text-xs text-slate-900 dark:text-white">${escapeHtml(p.name)}</div>
+            <span class="px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0">${p.gst_rate}% GST</span>
           </div>
-          <div class="mt-2 flex items-center justify-between text-xs">
-            <span class="font-extrabold text-indigo-600">₹${p.price}</span>
-            <span class="text-[11px] text-slate-500">Stock: ${p.stock_qty} ${p.unit}</span>
+          <div class="mt-2.5 flex items-center justify-between text-xs">
+            <span class="font-extrabold text-indigo-600 dark:text-indigo-400">₹${p.price}</span>
+            <span class="text-[11px] ${p.stock_qty <= 0 ? 'text-rose-600 font-bold' : 'text-slate-500 dark:text-slate-400'}">${p.stock_qty <= 0 ? 'Out of stock' : `${p.stock_qty} ${escapeHtml(p.unit)} left`}</span>
           </div>
         </button>
       `).join('');
@@ -1168,7 +1567,7 @@
       if (!prod) return;
       const existing = posCart.find(c => c.product_id === productId);
       if (existing) {
-        if (existing.qty >= prod.stock_qty) return alert('Maximum available shelf stock reached.');
+        if (existing.qty >= prod.stock_qty) return showToast('Maximum available stock reached.', 'warning');
         existing.qty += 1;
       } else {
         posCart.push({ product_id: prod.id, name: prod.name, price: prod.price, gst_rate: prod.gst_rate, qty: 1 });
@@ -1179,6 +1578,10 @@
     function updateCartQty(productId, delta) {
       const idx = posCart.findIndex(c => c.product_id === productId);
       if (idx === -1) return;
+      const prod = dashboardData.products.find(p => p.id === productId);
+      if (delta > 0 && prod && posCart[idx].qty >= prod.stock_qty) {
+        return showToast('Maximum available stock reached.', 'warning');
+      }
       posCart[idx].qty += delta;
       if (posCart[idx].qty <= 0) posCart.splice(idx, 1);
       renderCart();
@@ -1187,7 +1590,7 @@
     function renderCart() {
       const list = document.getElementById('cartItemsList');
       if (!posCart.length) {
-        list.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">Tap any item on the left to start a GST bill.</div>`;
+        list.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">Tap any item on the left to add it to this bill.</div>`;
         document.getElementById('cartSubtotal').textContent = '₹0.00';
         document.getElementById('cartCgst').textContent = '₹0.00';
         document.getElementById('cartSgst').textContent = '₹0.00';
@@ -1195,57 +1598,61 @@
         return;
       }
 
-      let subtotal = 0;
-      let totalGst = 0;
-
+      let subtotal = 0, totalGst = 0;
       list.innerHTML = posCart.map(item => {
         const base = item.price * item.qty;
         const gst = base * (item.gst_rate / 100);
         subtotal += base;
         totalGst += gst;
         return `
-          <div class="flex items-center justify-between gap-2 text-xs bg-slate-50 p-2.5 rounded-xl">
-            <div>
-              <div class="font-bold text-slate-900">${item.name}</div>
-              <div class="text-[11px] text-slate-500">₹${item.price} × ${item.qty} (+${item.gst_rate}% GST)</div>
+          <div class="flex items-center justify-between gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div class="min-w-0">
+              <div class="font-bold text-slate-900 dark:text-white truncate">${escapeHtml(item.name)}</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">₹${item.price} × ${item.qty} (+${item.gst_rate}% GST)</div>
             </div>
-            <div class="flex items-center gap-1.5">
-              <button onclick="updateCartQty(${item.product_id}, -1)" class="w-6 h-6 rounded-lg bg-white border border-slate-300 font-bold">-</button>
-              <span class="w-5 text-center font-bold">${item.qty}</span>
-              <button onclick="updateCartQty(${item.product_id}, 1)" class="w-6 h-6 rounded-lg bg-white border border-slate-300 font-bold">+</button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="updateCartQty(${item.product_id}, -1)" aria-label="Decrease quantity" class="w-9 h-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-sm">−</button>
+              <span class="w-6 text-center font-bold">${item.qty}</span>
+              <button type="button" onclick="updateCartQty(${item.product_id}, 1)" aria-label="Increase quantity" class="w-9 h-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-sm">+</button>
             </div>
-          </div>
-        `;
+          </div>`;
       }).join('');
 
-      const cgst = totalGst / 2;
-      const sgst = totalGst / 2;
       document.getElementById('cartSubtotal').textContent = `₹${subtotal.toFixed(2)}`;
-      document.getElementById('cartCgst').textContent = `₹${cgst.toFixed(2)}`;
-      document.getElementById('cartSgst').textContent = `₹${sgst.toFixed(2)}`;
+      document.getElementById('cartCgst').textContent = `₹${(totalGst / 2).toFixed(2)}`;
+      document.getElementById('cartSgst').textContent = `₹${(totalGst / 2).toFixed(2)}`;
       document.getElementById('cartGrandTotal').textContent = `₹${(subtotal + totalGst).toFixed(2)}`;
     }
 
     async function submitGstInvoice() {
-      if (!posCart.length) return alert('Please add items to the cart first.');
-      const payload = {
-        owner_id: currentOwner.id,
-        customer_name: document.getElementById('billCustomerName').value.trim() || 'Walk-in Customer',
-        payment_mode: document.getElementById('billPaymentMode').value,
-        items: posCart.map(c => ({ product_id: c.product_id, qty: c.qty }))
-      };
-      const res = await fetch('/api/invoices', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await parseSafeJson(res);
-      if (!res.ok) return alert(data.detail || 'Billing error');
-
-      posCart = [];
-      document.getElementById('billCustomerName').value = '';
-      await loadDashboard();
-      openReceipt(data.invoice);
+      if (!posCart.length) return showToast('Add at least one item to create a bill.', 'warning');
+      const btn = document.getElementById('submitBillBtn');
+      btn.disabled = true;
+      btn.textContent = 'Generating bill...';
+      try {
+        const res = await fetch('/api/invoices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            owner_id: currentOwner.id,
+            customer_name: document.getElementById('billCustomerName').value.trim() || 'Walk-in Customer',
+            payment_mode: document.getElementById('billPaymentMode').value,
+            items: posCart.map(c => ({ product_id: c.product_id, qty: c.qty }))
+          })
+        });
+        const data = await parseSafeJson(res);
+        if (!res.ok) throw new Error(data.detail || 'Could not create bill.');
+        posCart = [];
+        document.getElementById('billCustomerName').value = '';
+        await loadDashboard();
+        openReceipt(data.invoice);
+        showToast(`Bill ${data.invoice.invoice_no} saved!`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Complete Bill & Print Receipt ✓';
+      }
     }
 
     function openReceipt(inv) {
@@ -1263,12 +1670,18 @@
     }
 
     async function quickRestock(productId, addQty) {
-      await fetch(`/api/products/${productId}/restock`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ add_qty: addQty })
-      });
-      await loadDashboard();
+      try {
+        const res = await fetch(`/api/products/${productId}/restock`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ add_qty: addQty })
+        });
+        if (!res.ok) throw new Error('Restock failed.');
+        await loadDashboard();
+        showToast(`Added +${addQty} stock`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
     }
 
     function openAddProductModal() { document.getElementById('addProductModal').classList.remove('hidden'); }
@@ -1276,24 +1689,29 @@
 
     async function handleAddProduct(e) {
       e.preventDefault();
-      const payload = {
-        owner_id: currentOwner.id,
-        name: document.getElementById('newProdName').value.trim(),
-        category: document.getElementById('newProdCategory').value.trim(),
-        unit: document.getElementById('newProdUnit').value.trim(),
-        price: parseFloat(document.getElementById('newProdPrice').value),
-        gst_rate: parseFloat(document.getElementById('newProdGst').value),
-        stock_qty: parseInt(document.getElementById('newProdStock').value, 10),
-        reorder_level: 10
-      };
-      await fetch('/api/products', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      closeAddProductModal();
-      e.target.reset();
-      await loadDashboard();
+      try {
+        const res = await fetch('/api/products', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            owner_id: currentOwner.id,
+            name: document.getElementById('newProdName').value.trim(),
+            category: document.getElementById('newProdCategory').value.trim(),
+            unit: document.getElementById('newProdUnit').value.trim(),
+            price: parseFloat(document.getElementById('newProdPrice').value),
+            gst_rate: parseFloat(document.getElementById('newProdGst').value),
+            stock_qty: parseInt(document.getElementById('newProdStock').value, 10),
+            reorder_level: 10
+          })
+        });
+        if (!res.ok) throw new Error('Could not add product.');
+        closeAddProductModal();
+        e.target.reset();
+        await loadDashboard();
+        showToast('Product added to shop!', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
     }
 
     function openAICopilotModal() { document.getElementById('aiCopilotModal').classList.remove('hidden'); }
@@ -1309,16 +1727,14 @@
       const input = document.getElementById('aiPromptInput');
       const msg = input.value.trim();
       if (!msg) return;
-
       const history = document.getElementById('aiChatHistory');
-      history.innerHTML += `<div class="p-3 rounded-xl bg-indigo-600 text-white ml-8 font-medium">${msg}</div>`;
+      history.innerHTML += `<div class="p-3 rounded-xl bg-indigo-600 text-white ml-8 font-medium">${escapeHtml(msg)}</div>`;
       input.value = '';
       history.scrollTop = history.scrollHeight;
 
       const btn = document.getElementById('aiSendBtn');
       btn.disabled = true;
-      btn.textContent = 'Thinking...';
-
+      btn.textContent = '...';
       try {
         const res = await fetch('/api/ai/chat', {
           method: 'POST',
@@ -1326,18 +1742,16 @@
           body: JSON.stringify({ owner_id: currentOwner.id, message: msg })
         });
         const data = await parseSafeJson(res);
-        const formatted = (data.reply || '').replace(/\n/g, '<br>');
+        const formatted = escapeHtml(data.reply || '').replace(/\n/g, '<br>');
         history.innerHTML += `
-          <div class="p-3 rounded-xl bg-white border border-slate-200 text-slate-800 mr-4 space-y-1.5">
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 mr-4 space-y-1.5">
             <div>${formatted}</div>
-            <div class="text-[10px] font-bold text-indigo-600 pt-1 border-t border-slate-100">⚡ ${data.engine}</div>
-          </div>
-        `;
+          </div>`;
       } catch (err) {
-        history.innerHTML += `<div class="p-3 rounded-xl bg-rose-50 text-rose-700">${err.message || 'Error contacting AI Copilot.'}</div>`;
+        history.innerHTML += `<div class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">${escapeHtml(err.message || 'Could not reach assistant.')}</div>`;
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Ask AI';
+        btn.textContent = 'Ask';
         history.scrollTop = history.scrollHeight;
       }
     }

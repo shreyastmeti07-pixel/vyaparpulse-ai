@@ -358,6 +358,55 @@ def login_owner(payload: LoginRequest, db: Session = Depends(get_db)):
     }
 
 
+def seed_demo_invoices(db: Session, owner_id: int, business_type: str):
+    if db.query(Invoice).filter(Invoice.owner_id == owner_id).count() > 0:
+        return
+    products = db.query(Product).filter(Product.owner_id == owner_id).all()
+    if not products:
+        return
+
+    sample_customers = [
+        ("Ramesh Kulkarni", "9845012345", "UPI"),
+        ("Priya Sharma", "9880123456", "Cash"),
+        ("Anand Rao", "9740098765", "UPI"),
+        ("Meena Devi", "9900112233", "Card"),
+        ("Walk-in Customer", "", "Cash"),
+    ]
+    now = datetime.utcnow()
+    for idx, (cname, cmobile, pmode) in enumerate(sample_customers):
+        picked = [products[idx % len(products)], products[(idx + 2) % len(products)]]
+        subtotal = 0.0
+        total_gst = 0.0
+        summary_parts = []
+        for j, prod in enumerate(picked):
+            qty = 2 if j == 0 else 1
+            line_base = round(prod.price * qty, 2)
+            line_gst = round(line_base * (prod.gst_rate / 100.0), 2)
+            subtotal += line_base
+            total_gst += line_gst
+            summary_parts.append(f"{prod.name} × {qty}")
+
+        cgst = round(total_gst / 2.0, 2)
+        sgst = round(total_gst / 2.0, 2)
+        grand_total = round(subtotal + cgst + sgst, 2)
+        created_at = now - timedelta(days=idx, hours=idx * 2 + 1)
+        inv_no = f"VP-{created_at.strftime('%y%m%d')}-{1001 + idx + owner_id * 10}"
+        db.add(Invoice(
+            invoice_no=inv_no,
+            owner_id=owner_id,
+            customer_name=cname,
+            customer_mobile=cmobile,
+            payment_mode=pmode,
+            subtotal=round(subtotal, 2),
+            cgst=cgst,
+            sgst=sgst,
+            grand_total=grand_total,
+            items_summary=", ".join(summary_parts),
+            created_at=created_at,
+        ))
+    db.commit()
+
+
 @app.post("/api/auth/demo-login")
 def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
     Base.metadata.create_all(bind=engine)
@@ -367,13 +416,18 @@ def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
         "Supermart": "9000000002",
         "General Store": "9000000003",
     }
+    demo_names_map = {
+        "Hotel / Cafe": "Udupi Sagar Cafe (Demo)",
+        "Supermart": "Annapurna Supermart (Demo)",
+        "General Store": "Lakshmi Kirana Store (Demo)",
+    }
     mobile = demo_mobile_map[btype]
     owner = db.query(Owner).filter(Owner.mobile == mobile).first()
 
     if not owner:
         owner = Owner(
             owner_name="Demo Shop Owner",
-            business_name=f"VyaparPlus Demo {btype}",
+            business_name=demo_names_map[btype],
             business_type=btype,
             mobile=mobile,
             password_hash=hash_password("demo1234"),
@@ -382,6 +436,8 @@ def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(owner)
         seed_owner_inventory(db, owner.id, btype)
+
+    seed_demo_invoices(db, owner.id, btype)
 
     return {
         "status": "success",
