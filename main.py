@@ -3,35 +3,39 @@ import io
 import csv
 import json
 import random
-import hashlib
+import logging
 from datetime import datetime, timedelta, date
 from typing import List, Optional
 
 import requests
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Header, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, ForeignKey, text, inspect
-from sqlalchemy.orm import sessionmaker, declarative_base, Session
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, text
+from sqlalchemy.orm import Session
 
+from database import Base, engine, get_db
+from security import (
+    hash_password,
+    verify_password,
+    sanitize_text,
+    is_valid_gstin,
+    otp_send_limiter,
+    otp_verify_limiter,
+    login_limiter,
+)
 from lstm_engine import lstm_forecaster
 from pdf_utils import build_text_pdf
 from ai_utils import match_item_to_catalog, fallback_parse_voice_command
 
-# ==============================================================================
-# 1. DATABASE CONFIGURATION (SQLite + SQLAlchemy ORM)
-# ==============================================================================
-DATABASE_URL = "sqlite:///./vyaparplus.db"
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
-
-
-def hash_password(password: str) -> str:
-    salt = "vyaparplus_2026_salt"
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100000).hex()
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("vyaparplus")
 
 
 # ==============================================================================
@@ -179,48 +183,9 @@ class Expense(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-def ensure_schema_columns():
-    Base.metadata.create_all(bind=engine)
-    inspector = inspect(engine)
-    migrations = {
-        "owners": [
-            ("gstin", "VARCHAR DEFAULT ''"),
-            ("address", "VARCHAR DEFAULT ''"),
-            ("cashier_pin", "VARCHAR DEFAULT '1234'"),
-            ("owner_pin", "VARCHAR DEFAULT '0000'"),
-        ],
-        "products": [
-            ("cost_price", "FLOAT DEFAULT 0.0"),
-            ("hsn_code", "VARCHAR DEFAULT ''"),
-            ("barcode", "VARCHAR DEFAULT ''"),
-            ("batch_no", "VARCHAR DEFAULT ''"),
-            ("expiry_date", "VARCHAR DEFAULT ''"),
-        ],
-        "invoices": [
-            ("customer_id", "INTEGER"),
-            ("cost_total", "FLOAT DEFAULT 0.0"),
-            ("items_json", "VARCHAR DEFAULT '[]'"),
-        ],
-    }
-    with engine.begin() as conn:
-        for table, cols in migrations.items():
-            if not inspector.has_table(table):
-                continue
-            existing = {c["name"] for c in inspector.get_columns(table)}
-            for col_name, col_def in cols:
-                if col_name not in existing:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"))
+from migrations import run_migrations
 
-
-ensure_schema_columns()
-
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+run_migrations()
 
 
 def require_owner_role(x_shop_role: Optional[str] = Header(default="owner")):
@@ -377,17 +342,54 @@ def seed_demo_shop_extras(db: Session, owner_id: int):
 
 
 # ==============================================================================
-# 5. FASTAPI APP & PYDANTIC SCHEMAS
+# 5. FASTAPI APP, SECURITY MIDDLEWARE & PYDANTIC SCHEMAS
 # ==============================================================================
 app = FastAPI(title="VyaparPlus Pro — Smart Billing, Khata, Inventory & Forecast")
 
+_raw_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "https://vyaparpulse-ai-1.onrender.com,http://localhost:8000,http://127.0.0.1:8000",
+)
+ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Shop-Role", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "microphone=(self), camera=(self)"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    errs = exc.errors()
+    first = errs[0] if errs else {}
+    field = ".".join(str(x) for x in first.get("loc", []) if x != "body")
+    msg = first.get("msg", "Invalid input.")
+    friendly = f"{field}: {msg}" if field else msg
+    return JSONResponse(status_code=422, content={"detail": friendly})
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Something went wrong on the server. Please try again."},
+    )
+
 
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -396,19 +398,40 @@ if os.path.isdir("static"):
 class OTPRequest(BaseModel):
     mobile: str = Field(..., min_length=10, max_length=10)
 
+    @field_validator("mobile")
+    @classmethod
+    def check_mobile(cls, v: str) -> str:
+        v = sanitize_text(v, 10)
+        if not v.isdigit() or len(v) != 10:
+            raise ValueError("Enter a valid 10-digit mobile number.")
+        return v
+
 
 class RegisterRequest(BaseModel):
-    owner_name: str
-    business_name: str
-    business_type: str
+    owner_name: str = Field(..., min_length=2, max_length=100)
+    business_name: str = Field(..., min_length=2, max_length=120)
+    business_type: str = Field(..., min_length=2, max_length=60)
     mobile: str = Field(..., min_length=10, max_length=10)
-    password: str = Field(..., min_length=4)
+    password: str = Field(..., min_length=4, max_length=128)
     otp: str = Field(..., min_length=6, max_length=6)
+
+    @field_validator("owner_name", "business_name", "business_type")
+    @classmethod
+    def clean_strings(cls, v: str) -> str:
+        return sanitize_text(v, 120)
+
+    @field_validator("mobile")
+    @classmethod
+    def check_mobile(cls, v: str) -> str:
+        v = sanitize_text(v, 10)
+        if not v.isdigit() or len(v) != 10:
+            raise ValueError("Enter a valid 10-digit mobile number.")
+        return v
 
 
 class LoginRequest(BaseModel):
     mobile: str = Field(..., min_length=10, max_length=10)
-    password: str
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class DemoLoginRequest(BaseModel):
@@ -417,7 +440,7 @@ class DemoLoginRequest(BaseModel):
 
 class PinVerifyRequest(BaseModel):
     owner_id: int
-    pin: str
+    pin: str = Field(..., min_length=4, max_length=6)
     target_role: str = "owner"
 
 
@@ -428,32 +451,57 @@ class ShopSettingsUpdate(BaseModel):
     cashier_pin: Optional[str] = None
     owner_pin: Optional[str] = None
 
+    @field_validator("gstin")
+    @classmethod
+    def validate_gstin(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = sanitize_text(v, 15).upper()
+        if cleaned and not is_valid_gstin(cleaned):
+            raise ValueError("Invalid GSTIN format (expected 15-character Indian GSTIN, e.g. 29ABCDE1234F1Z5).")
+        return cleaned
+
 
 class ProductCreate(BaseModel):
     owner_id: int
-    name: str
+    name: str = Field(..., min_length=1, max_length=120)
     category: str = "General"
     unit: str = "Unit"
-    price: float = Field(..., gt=0)
-    cost_price: float = 0.0
+    price: float = Field(..., gt=0, le=1000000)
+    cost_price: float = Field(0.0, ge=0, le=1000000)
     gst_rate: float = 5.0
     hsn_code: str = ""
     barcode: str = ""
     batch_no: str = ""
     expiry_date: str = ""
-    stock_qty: int = Field(..., ge=0)
-    reorder_level: int = 10
+    stock_qty: int = Field(..., ge=0, le=1000000)
+    reorder_level: int = Field(10, ge=0, le=100000)
+
+    @field_validator("gst_rate")
+    @classmethod
+    def validate_gst_slab(cls, v: float) -> float:
+        if v not in (0, 5, 12, 18, 28):
+            raise ValueError("GST slab must be 0, 5, 12, 18, or 28.")
+        return v
+
+    @field_validator("expiry_date")
+    @classmethod
+    def validate_expiry(cls, v: str) -> str:
+        v = sanitize_text(v, 20)
+        if v:
+            date.fromisoformat(v)
+        return v
 
 
 class RestockRequest(BaseModel):
-    add_qty: int = Field(..., gt=0)
+    add_qty: int = Field(..., gt=0, le=100000)
     batch_no: Optional[str] = None
     expiry_date: Optional[str] = None
 
 
 class BillItemInput(BaseModel):
     product_id: int
-    qty: int = Field(..., gt=0)
+    qty: int = Field(..., gt=0, le=10000)
 
 
 class InvoiceCreate(BaseModel):
@@ -467,7 +515,7 @@ class InvoiceCreate(BaseModel):
 
 class CustomerCreate(BaseModel):
     owner_id: int
-    name: str
+    name: str = Field(..., min_length=1, max_length=100)
     mobile: str = ""
     notes: str = ""
 
@@ -476,13 +524,13 @@ class KhataTxCreate(BaseModel):
     owner_id: int
     customer_id: int
     tx_type: str  # "credit" | "payment"
-    amount: float = Field(..., gt=0)
+    amount: float = Field(..., gt=0, le=10000000)
     note: str = ""
 
 
 class SupplierCreate(BaseModel):
     owner_id: int
-    name: str
+    name: str = Field(..., min_length=1, max_length=120)
     mobile: str = ""
     gstin: str = ""
     category: str = "Wholesale"
@@ -495,7 +543,7 @@ class PurchaseCreate(BaseModel):
     supplier_name: str = "Direct Purchase"
     bill_no: str = ""
     total_amount: float = Field(..., gt=0)
-    paid_amount: float = 0.0
+    paid_amount: float = Field(0.0, ge=0)
     items_summary: str = ""
 
 
@@ -505,7 +553,7 @@ class PurchasePayRequest(BaseModel):
 
 class ExpenseCreate(BaseModel):
     owner_id: int
-    title: str
+    title: str = Field(..., min_length=1, max_length=120)
     category: str = "General"
     amount: float = Field(..., gt=0)
     payment_mode: str = "Cash"
@@ -515,19 +563,19 @@ class ExpenseCreate(BaseModel):
 
 class AIChatRequest(BaseModel):
     owner_id: int
-    message: str
+    message: str = Field(..., min_length=1, max_length=1000)
     language: str = "en"
 
 
 class VoiceParseRequest(BaseModel):
     owner_id: int
-    transcript: str
+    transcript: str = Field(..., min_length=1, max_length=1000)
     language: str = "en"
 
 
 class OCRScanRequest(BaseModel):
     owner_id: int
-    image_base64: str
+    image_base64: str = Field(..., min_length=20, max_length=10_000_000)
 
 
 class OCRScannedItem(BaseModel):
@@ -582,13 +630,24 @@ def _owner_dict(owner: Owner) -> dict:
     }
 
 
+@app.get("/api/health")
+@app.get("/health")
+def health_check(db: Session = Depends(get_db)):
+    """Lightweight health check for Render and keep-warm pings."""
+    db.execute(text("SELECT 1"))
+    return {"status": "ok", "db": "connected", "timestamp": datetime.utcnow().isoformat()}
+
+
 @app.post("/api/auth/send-otp")
 def send_otp(payload: OTPRequest, db: Session = Depends(get_db)):
     try:
-        ensure_schema_columns()
         mobile = payload.mobile.strip()
-        if not mobile.isdigit() or len(mobile) != 10:
-            raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number.")
+        allowed, retry_sec = otp_send_limiter.check_allowed(mobile)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many OTP requests. Please try again in {max(1, retry_sec // 60)} minute(s).",
+            )
 
         existing = db.query(Owner).filter(Owner.mobile == mobile).first()
         if existing:
@@ -598,9 +657,10 @@ def send_otp(payload: OTPRequest, db: Session = Depends(get_db)):
         if not real_otp:
             raise HTTPException(
                 status_code=502,
-                detail="2Factor.in OTP gateway could not dispatch the call/SMS. Check TWOFACTOR_API_KEY in Render.",
+                detail="OTP service could not send the verification code right now. Please try again shortly.",
             )
 
+        otp_send_limiter.record_attempt(mobile)
         expires_at = datetime.utcnow() + timedelta(minutes=5)
         db.query(OTPVerification).filter(OTPVerification.mobile == mobile).delete()
         db.add(OTPVerification(mobile=mobile, otp_code=real_otp, expires_at=expires_at))
@@ -609,35 +669,46 @@ def send_otp(payload: OTPRequest, db: Session = Depends(get_db)):
         return {
             "status": "sent",
             "mode": "real_otp",
-            "message": f"Real 6-digit OTP call/SMS dispatched to +91-{mobile} via 2Factor.in.",
+            "message": f"6-digit OTP call/SMS sent to +91-{mobile}.",
         }
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"OTP dispatch error: {str(e)}")
+        logger.exception("OTP send error")
+        raise HTTPException(status_code=500, detail="Could not send OTP right now. Please try again.")
 
 
 @app.post("/api/auth/register")
 def register_owner(payload: RegisterRequest, db: Session = Depends(get_db)):
     try:
-        ensure_schema_columns()
         mobile = payload.mobile.strip()
+        allowed, retry_sec = otp_verify_limiter.check_allowed(mobile)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many wrong OTP attempts. Locked for {max(1, retry_sec // 60)} minute(s).",
+            )
+
         otp_record = (
             db.query(OTPVerification)
             .filter(OTPVerification.mobile == mobile, OTPVerification.otp_code == payload.otp.strip())
             .first()
         )
         if not otp_record or otp_record.expires_at < datetime.utcnow():
+            otp_verify_limiter.record_attempt(mobile)
             raise HTTPException(status_code=400, detail="Invalid or expired 6-digit OTP.")
 
         if db.query(Owner).filter(Owner.mobile == mobile).first():
             raise HTTPException(status_code=400, detail="Account already exists for this mobile number.")
 
+        otp_verify_limiter.reset(mobile)
+        otp_send_limiter.reset(mobile)
+
         owner = Owner(
-            owner_name=payload.owner_name.strip(),
-            business_name=payload.business_name.strip(),
-            business_type=payload.business_type.strip(),
+            owner_name=payload.owner_name,
+            business_name=payload.business_name,
+            business_type=payload.business_type,
             mobile=mobile,
             password_hash=hash_password(payload.password),
         )
@@ -649,27 +720,42 @@ def register_owner(payload: RegisterRequest, db: Session = Depends(get_db)):
         db.commit()
 
         seed_owner_inventory(db, owner.id, owner.business_type)
-
+        logger.info("Registered new shop owner id=%s business=%s", owner.id, owner.business_name)
         return {"status": "success", "owner": _owner_dict(owner)}
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Registration error: {str(e)}")
+        logger.exception("Registration error")
+        raise HTTPException(status_code=500, detail="Registration failed. Please try again.")
 
 
 @app.post("/api/auth/login")
 def login_owner(payload: LoginRequest, db: Session = Depends(get_db)):
-    owner = db.query(Owner).filter(Owner.mobile == payload.mobile.strip()).first()
-    if not owner or owner.password_hash != hash_password(payload.password):
+    mobile = sanitize_text(payload.mobile, 10)
+    allowed, retry_sec = login_limiter.check_allowed(mobile)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed sign-in attempts. Please wait {max(1, retry_sec // 60)} minute(s).",
+        )
+
+    owner = db.query(Owner).filter(Owner.mobile == mobile).first()
+    if not owner or not verify_password(payload.password, owner.password_hash):
+        login_limiter.record_attempt(mobile)
         raise HTTPException(status_code=401, detail="Invalid mobile number or password.")
+
+    login_limiter.reset(mobile)
+    # Auto-upgrade legacy PBKDF2 hash to bcrypt upon successful login
+    if not owner.password_hash.startswith(("$2a$", "$2b$", "$2y$")):
+        owner.password_hash = hash_password(payload.password)
+        db.commit()
 
     return {"status": "success", "owner": _owner_dict(owner)}
 
 
 @app.post("/api/auth/demo-login")
 def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
-    ensure_schema_columns()
     btype = payload.business_type if payload.business_type in STARTER_CATALOGS else "Supermart"
     demo_mobile_map = {
         "Hotel / Cafe": "9000000001",

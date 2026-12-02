@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: vyaparpulse-ai
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    disk:
+      name: vyaparplus-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: RENDER_DISK_PATH
+        value: /var/data
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TWOFACTOR_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://vyaparpulse-ai-1.onrender.com

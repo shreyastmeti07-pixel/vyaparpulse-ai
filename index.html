@@ -60,6 +60,18 @@
   <!-- Toast Notification Region -->
   <div id="toastContainer" aria-live="polite" aria-atomic="true" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
 
+  <!-- Cold-start Wake-Up Loading Screen -->
+  <div id="serverWakeOverlay" role="status" aria-live="polite" class="hidden fixed inset-0 z-[90] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl space-y-3">
+      <div class="w-12 h-12 mx-auto rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-lg animate-pulse">VP</div>
+      <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Waking up your shop server…</h2>
+      <p class="text-xs text-slate-500 dark:text-slate-400">Free cloud servers sleep when idle. This usually takes 15–30 seconds on first visit.</p>
+      <div class="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+        <div class="h-full w-2/3 rounded-full bg-indigo-600 skeleton"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- 1. LANDING / SIGN-IN PORTAL -->
   <div id="authScreen" class="min-h-screen flex flex-col justify-center p-4 sm:p-6 bg-slate-100 dark:bg-slate-950">
     <div class="max-w-5xl w-full mx-auto">
@@ -1187,6 +1199,35 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
+
+    // Friendly Cold-Start Wake-Up Screen + Keep-Warm Ping
+    (async function initServerHealth() {
+      const overlay = document.getElementById('serverWakeOverlay');
+      let showed = false;
+      const slowTimer = setTimeout(() => {
+        if (navigator.onLine) {
+          showed = true;
+          overlay?.classList.remove('hidden');
+        }
+      }, 1600);
+
+      const ping = async () => {
+        try {
+          const res = await fetch('/api/health', { cache: 'no-store' });
+          return res.ok;
+        } catch { return false; }
+      };
+
+      let ok = await ping();
+      clearTimeout(slowTimer);
+      while (!ok && navigator.onLine) {
+        if (!showed) { showed = true; overlay?.classList.remove('hidden'); }
+        await new Promise(r => setTimeout(r, 2500));
+        ok = await ping();
+      }
+      overlay?.classList.add('hidden');
+      setInterval(() => { if (navigator.onLine) ping(); }, 9 * 60 * 1000);
+    })();
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
