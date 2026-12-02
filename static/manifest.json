@@ -1,0 +1,17 @@
+{
+  "name": "VyaparPlus Pro",
+  "short_name": "VyaparPlus",
+  "description": "Smart billing, Udhaar khata, GST reports, and stock forecasting for Indian shops",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

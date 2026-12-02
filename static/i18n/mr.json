@@ -1,0 +1,10 @@
+{
+  "nav_dashboard": "मुख्य पान",
+  "nav_pos": "बिल बनवा (POS)",
+  "nav_inventory": "स्टॉक आणि मागणी",
+  "nav_khata": "उधार / खाते",
+  "nav_suppliers": "पुरवठादार",
+  "nav_profit": "खर्च आणि नफा",
+  "nav_reports": "अहवाल आणि GST",
+  "nav_ledger": "बिल इतिहास"
+}

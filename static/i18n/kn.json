@@ -1,0 +1,10 @@
+{
+  "nav_dashboard": "ಮುಖಪುಟ",
+  "nav_pos": "ಬಿಲ್ ಮಾಡಿ (POS)",
+  "nav_inventory": "ಸ್ಟಾಕ್ ಮತ್ತು ಬೇಡಿಕೆ",
+  "nav_khata": "ಉದ್ರಿ / ಖಾತಾ",
+  "nav_suppliers": "ಸರಬರಾಜುದಾರರು",
+  "nav_profit": "ಖರ್ಚು ಮತ್ತು ಲಾಭ",
+  "nav_reports": "ವರದಿಗಳು ಮತ್ತು GST",
+  "nav_ledger": "ಬಿಲ್ ಇತಿಹಾಸ"
+}
