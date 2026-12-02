@@ -29,7 +29,7 @@ def hash_password(password: str) -> str:
 
 
 # ==============================================================================
-# 2. REAL OTP GATEWAY DISPATCHER (2Factor.in AUTOGEN2)
+# 2. REAL SMS OTP GATEWAY DISPATCHER (2Factor.in AUTOGEN3 SMS-Only)
 # ==============================================================================
 def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
     tf_key = os.getenv("TWOFACTOR_API_KEY", "").strip()
@@ -37,14 +37,15 @@ def dispatch_2factor_sms_otp(mobile: str) -> Optional[str]:
         return None
 
     try:
-        url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/AUTOGEN2"
+        # AUTOGEN3 enforces SMS-only delivery (disables Voice Call fallback)
+        url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/AUTOGEN3"
         resp = requests.get(url, timeout=8)
         data = resp.json()
-        print("2Factor AUTOGEN2 Response:", resp.status_code, data)
+        print("2Factor AUTOGEN3 Response:", resp.status_code, data)
         if resp.status_code == 200 and data.get("Status") == "Success" and data.get("OTP"):
             return str(data["OTP"]).strip()
     except Exception as e:
-        print("2Factor OTP Error:", e)
+        print("2Factor SMS Error:", e)
 
     return None
 
@@ -220,7 +221,7 @@ class AIChatRequest(BaseModel):
 
 
 # ==============================================================================
-# 6. AUTHENTICATION & 2FACTOR.IN OTP ENDPOINTS
+# 6. AUTHENTICATION & 2FACTOR.IN SMS OTP ENDPOINTS
 # ==============================================================================
 @app.get("/")
 def serve_frontend():
@@ -229,76 +230,92 @@ def serve_frontend():
 
 @app.post("/api/auth/send-otp")
 def send_otp(payload: OTPRequest, db: Session = Depends(get_db)):
-    mobile = payload.mobile.strip()
-    if not mobile.isdigit() or len(mobile) != 10:
-        raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number.")
+    try:
+        Base.metadata.create_all(bind=engine)
+        mobile = payload.mobile.strip()
+        if not mobile.isdigit() or len(mobile) != 10:
+            raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number.")
 
-    existing = db.query(Owner).filter(Owner.mobile == mobile).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Mobile number already registered. Please sign in.")
+        existing = db.query(Owner).filter(Owner.mobile == mobile).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="Mobile number already registered. Please sign in.")
 
-    real_sms_otp = dispatch_2factor_sms_otp(mobile)
-    otp_code = real_sms_otp if real_sms_otp else f"{random.randint(100000, 999999)}"
-    expires_at = datetime.utcnow() + timedelta(minutes=5)
+        real_sms_otp = dispatch_2factor_sms_otp(mobile)
+        otp_code = real_sms_otp if real_sms_otp else f"{random.randint(100000, 999999)}"
+        expires_at = datetime.utcnow() + timedelta(minutes=5)
 
-    db.query(OTPVerification).filter(OTPVerification.mobile == mobile).delete()
-    db.add(OTPVerification(mobile=mobile, otp_code=otp_code, expires_at=expires_at))
-    db.commit()
+        db.query(OTPVerification).filter(OTPVerification.mobile == mobile).delete()
+        db.add(OTPVerification(mobile=mobile, otp_code=otp_code, expires_at=expires_at))
+        db.commit()
 
-    if real_sms_otp:
+        if real_sms_otp:
+            return {
+                "status": "sent",
+                "mode": "real_sms",
+                "message": f"Real 6-digit SMS OTP sent to +91-{mobile} via 2Factor.in.",
+            }
         return {
             "status": "sent",
-            "mode": "real_sms",
-            "message": f"Real 6-digit OTP dispatched to +91-{mobile} via 2Factor.in.",
+            "mode": "demo_fallback",
+            "demo_otp": otp_code,
+            "message": f"SMS gateway fallback active. Use Demo OTP: {otp_code}",
         }
-    return {
-        "status": "sent",
-        "mode": "demo_fallback",
-        "demo_otp": otp_code,
-        "message": f"Gateway fallback active. Use Demo OTP: {otp_code}",
-    }
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        print("Send OTP Error:", repr(e))
+        raise HTTPException(status_code=500, detail=f"OTP dispatch error: {str(e)}")
 
 
 @app.post("/api/auth/register")
 def register_owner(payload: RegisterRequest, db: Session = Depends(get_db)):
-    mobile = payload.mobile.strip()
-    otp_record = (
-        db.query(OTPVerification)
-        .filter(OTPVerification.mobile == mobile, OTPVerification.otp_code == payload.otp.strip())
-        .first()
-    )
-    if not otp_record or otp_record.expires_at < datetime.utcnow():
-        raise HTTPException(status_code=400, detail="Invalid or expired 6-digit OTP.")
+    try:
+        Base.metadata.create_all(bind=engine)
+        mobile = payload.mobile.strip()
+        otp_record = (
+            db.query(OTPVerification)
+            .filter(OTPVerification.mobile == mobile, OTPVerification.otp_code == payload.otp.strip())
+            .first()
+        )
+        if not otp_record or otp_record.expires_at < datetime.utcnow():
+            raise HTTPException(status_code=400, detail="Invalid or expired 6-digit OTP.")
 
-    if db.query(Owner).filter(Owner.mobile == mobile).first():
-        raise HTTPException(status_code=400, detail="Account already exists for this mobile number.")
+        if db.query(Owner).filter(Owner.mobile == mobile).first():
+            raise HTTPException(status_code=400, detail="Account already exists for this mobile number.")
 
-    owner = Owner(
-        owner_name=payload.owner_name.strip(),
-        business_name=payload.business_name.strip(),
-        business_type=payload.business_type.strip(),
-        mobile=mobile,
-        password_hash=hash_password(payload.password),
-    )
-    db.add(owner)
-    db.commit()
-    db.refresh(owner)
+        owner = Owner(
+            owner_name=payload.owner_name.strip(),
+            business_name=payload.business_name.strip(),
+            business_type=payload.business_type.strip(),
+            mobile=mobile,
+            password_hash=hash_password(payload.password),
+        )
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
 
-    db.delete(otp_record)
-    db.commit()
+        db.delete(otp_record)
+        db.commit()
 
-    seed_owner_inventory(db, owner.id, owner.business_type)
+        seed_owner_inventory(db, owner.id, owner.business_type)
 
-    return {
-        "status": "success",
-        "owner": {
-            "id": owner.id,
-            "owner_name": owner.owner_name,
-            "business_name": owner.business_name,
-            "business_type": owner.business_type,
-            "mobile": owner.mobile,
-        },
-    }
+        return {
+            "status": "success",
+            "owner": {
+                "id": owner.id,
+                "owner_name": owner.owner_name,
+                "business_name": owner.business_name,
+                "business_type": owner.business_type,
+                "mobile": owner.mobile,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        print("Register Error:", repr(e))
+        raise HTTPException(status_code=500, detail=f"Registration error: {str(e)}")
 
 
 @app.post("/api/auth/login")
@@ -321,6 +338,7 @@ def login_owner(payload: LoginRequest, db: Session = Depends(get_db)):
 
 @app.post("/api/auth/demo-login")
 def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
+    Base.metadata.create_all(bind=engine)
     btype = payload.business_type if payload.business_type in STARTER_CATALOGS else "Supermart"
     demo_mobile_map = {
         "Hotel / Cafe": "9000000001",
