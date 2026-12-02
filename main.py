@@ -1,4 +1,5 @@
 import os
+import json
 import random
 import hashlib
 from datetime import datetime, timedelta
@@ -37,7 +38,6 @@ def dispatch_2factor_otp(mobile: str) -> Optional[str]:
         return None
 
     try:
-        # AUTOGEN2 delivers real OTP via Voice Call on DND numbers & SMS on non-DND
         url = f"https://2factor.in/API/V1/{tf_key}/SMS/+91{mobile}/AUTOGEN2"
         resp = requests.get(url, timeout=10)
         data = resp.json()
@@ -154,7 +154,7 @@ def seed_owner_inventory(db: Session, owner_id: int, business_type: str):
 # ==============================================================================
 # 5. FASTAPI APP & PYDANTIC SCHEMAS
 # ==============================================================================
-app = FastAPI(title="VyaparPlus Pro — Digital Inventory, GST POS & PyTorch LSTM + Groq LLM")
+app = FastAPI(title="VyaparPlus Pro — Voice POS, OCR Scanner, PyTorch LSTM & Groq LLM")
 
 app.add_middleware(
     CORSMiddleware,
@@ -218,6 +218,31 @@ class InvoiceCreate(BaseModel):
 class AIChatRequest(BaseModel):
     owner_id: int
     message: str
+
+
+class VoiceParseRequest(BaseModel):
+    owner_id: int
+    transcript: str
+
+
+class OCRScanRequest(BaseModel):
+    owner_id: int
+    image_base64: str
+
+
+class OCRScannedItem(BaseModel):
+    product_id: Optional[int] = None
+    name: str
+    category: str = "Scanned Stock"
+    unit: str = "Unit"
+    price: float
+    gst_rate: float = 5.0
+    qty: int
+
+
+class OCRApplyRequest(BaseModel):
+    owner_id: int
+    items: List[OCRScannedItem]
 
 
 # ==============================================================================
@@ -564,7 +589,203 @@ def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):
 
 
 # ==============================================================================
-# 8. HYBRID LLM + PYTORCH LSTM COPILOT ENDPOINT (Groq GPT-OSS-120B)
+# 8. VOICE COMMAND PARSER (Option 1: Voice POS Billing & Stock Restock)
+# ==============================================================================
+@app.post("/api/voice/parse")
+def parse_voice_command(payload: VoiceParseRequest, db: Session = Depends(get_db)):
+    products = db.query(Product).filter(Product.owner_id == payload.owner_id).all()
+    if not products:
+        raise HTTPException(status_code=404, detail="No products found in this shop.")
+
+    catalog_json = json.dumps([
+        {
+            "product_id": p.id,
+            "name": p.name,
+            "unit": p.unit,
+            "price": p.price,
+            "gst_rate": p.gst_rate,
+            "stock_qty": p.stock_qty,
+        }
+        for p in products
+    ])
+
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured on server.")
+
+    system_prompt = (
+        "You are an Indian retail POS & inventory voice parser. Given a spoken command and the shop's product catalog, "
+        "return ONLY valid JSON with this exact schema:\n"
+        '{"action": "create_bill" or "restock", "customer_name": "Walk-in Customer", "payment_mode": "UPI" or "Cash" or "Card", '
+        '"items": [{"product_id": int, "name": str, "qty": int, "price": float, "gst_rate": float}]}\n'
+        "Rules:\n"
+        "- If the user says restock, add stock, purchase, or received inventory, set action='restock'.\n"
+        "- Otherwise (bill, sell, order, invoice, customer bought), set action='create_bill'.\n"
+        "- Match spoken item names to the closest product_id in the catalog. Default qty=1 if omitted.\n"
+        f"Catalog:\n{catalog_json}"
+    )
+
+    try:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": "openai/gpt-oss-120b",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": payload.transcript},
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.1,
+                "max_tokens": 500,
+            },
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Groq Voice Parser Error: {resp.text}")
+
+        parsed = json.loads(resp.json()["choices"][0]["message"]["content"])
+        prod_map = {p.id: p for p in products}
+        clean_items = []
+        for item in parsed.get("items", []):
+            pid = int(item.get("product_id", 0))
+            if pid in prod_map:
+                p = prod_map[pid]
+                qty = max(1, int(item.get("qty", 1)))
+                clean_items.append({
+                    "product_id": p.id,
+                    "name": p.name,
+                    "unit": p.unit,
+                    "qty": qty,
+                    "price": p.price,
+                    "gst_rate": p.gst_rate,
+                    "stock_qty": p.stock_qty,
+                })
+
+        if not clean_items:
+            raise HTTPException(status_code=400, detail="Could not match any shop items in that voice command. Try mentioning the item name clearly.")
+
+        return {
+            "action": parsed.get("action", "create_bill"),
+            "customer_name": parsed.get("customer_name") or "Walk-in Customer",
+            "payment_mode": parsed.get("payment_mode") if parsed.get("payment_mode") in ["UPI", "Cash", "Card"] else "UPI",
+            "items": clean_items,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Voice parse failed: {str(e)}")
+
+
+# ==============================================================================
+# 9. AI SUPPLIER BILL / INVOICE OCR SCANNER (Option 3: Groq Vision OCR)
+# ==============================================================================
+@app.post("/api/ocr/scan-invoice")
+def scan_supplier_invoice(payload: OCRScanRequest, db: Session = Depends(get_db)):
+    products = db.query(Product).filter(Product.owner_id == payload.owner_id).all()
+    catalog_hint = "\n".join(f"- ID {p.id}: {p.name} (₹{p.price}, GST {p.gst_rate}%)" for p in products)
+
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured on server.")
+
+    prompt = (
+        "Extract all purchased retail/grocery line items from this supplier invoice or handwritten stock list image. "
+        "Match each line item to an existing catalog product_id if it matches, otherwise set product_id to null. "
+        "Return ONLY valid JSON with this exact schema:\n"
+        '{"items": [{"product_id": int or null, "name": str, "category": str, "unit": str, "price": float, "gst_rate": float, "qty": int}]}\n'
+        f"Existing Shop Catalog:\n{catalog_hint}"
+    )
+
+    try:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": payload.image_base64}},
+                        ],
+                    }
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.1,
+                "max_tokens": 800,
+            },
+            timeout=25,
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Groq Vision OCR Error: {resp.text}")
+
+        data = json.loads(resp.json()["choices"][0]["message"]["content"])
+        extracted = data.get("items", [])
+        if not extracted:
+            raise HTTPException(status_code=400, detail="No readable product lines found in the uploaded bill image.")
+
+        return {"status": "scanned", "items": extracted}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"OCR scan error: {str(e)}")
+
+
+@app.post("/api/ocr/apply-inventory")
+def apply_scanned_inventory(payload: OCRApplyRequest, db: Session = Depends(get_db)):
+    updated_count = 0
+    created_count = 0
+
+    for item in payload.items:
+        existing = None
+        if item.product_id:
+            existing = db.query(Product).filter(
+                Product.id == item.product_id, Product.owner_id == payload.owner_id
+            ).first()
+
+        if not existing:
+            existing = db.query(Product).filter(
+                Product.owner_id == payload.owner_id,
+                Product.name.ilike(f"%{item.name.strip()}%")
+            ).first()
+
+        if existing:
+            existing.stock_qty += max(1, item.qty)
+            if item.price > 0:
+                existing.price = item.price
+            updated_count += 1
+        else:
+            db.add(Product(
+                owner_id=payload.owner_id,
+                name=item.name.strip(),
+                category=item.category.strip() or "Scanned Stock",
+                unit=item.unit.strip() or "Unit",
+                price=max(1.0, item.price),
+                gst_rate=item.gst_rate if item.gst_rate in [0, 5, 12, 18] else 5.0,
+                stock_qty=max(1, item.qty),
+                reorder_level=10,
+                sales_history="4,5,5,6,6,7,6",
+            ))
+            created_count += 1
+
+    db.commit()
+    return {
+        "status": "applied",
+        "updated_count": updated_count,
+        "created_count": created_count,
+    }
+
+
+# ==============================================================================
+# 10. HYBRID LLM + PYTORCH LSTM COPILOT ENDPOINT (Groq GPT-OSS-120B)
 # ==============================================================================
 @app.post("/api/ai/chat")
 def ask_shop_llm(payload: AIChatRequest, db: Session = Depends(get_db)):
