@@ -1636,20 +1636,25 @@
         </div>
       `).join('') || emptyBillsHtml;
 
-      document.getElementById('inventoryMatrixBody').innerHTML = products.map(p => `
+      document.getElementById('inventoryMatrixBody').innerHTML = products.map(p => {
+        const confColor = p.confidence_label === 'High' ? 'text-emerald-600 dark:text-emerald-400' : (p.confidence_label === 'Medium' ? 'text-indigo-600 dark:text-indigo-400' : 'text-amber-600 dark:text-amber-400');
+        return `
         <tr>
           <td class="py-3 px-3"><div class="font-bold">${escapeHtml(p.name)}</div><div class="text-[11px] text-slate-500">${escapeHtml(p.category)} ${p.hsn_code ? `• HSN ${escapeHtml(p.hsn_code)}` : ''}</div></td>
           <td class="py-3 px-3 font-semibold">₹${p.price} <span class="text-slate-400">(${p.gst_rate}%)</span></td>
           <td class="py-3 px-3 font-extrabold ${p.status !== 'Healthy' ? 'text-rose-600' : ''}">${p.stock_qty} ${escapeHtml(p.unit)}</td>
           <td class="py-3 px-3"><div>${escapeHtml(p.batch_no || '—')}</div><div>${expiryBadgeHtml(p)}</div></td>
-          <td class="py-3 px-3 font-bold text-indigo-600 dark:text-indigo-400">${p.predicted_tomorrow} ${escapeHtml(p.unit)}</td>
+          <td class="py-3 px-3">
+            <div class="font-bold text-indigo-600 dark:text-indigo-400">${p.predicted_tomorrow} ${escapeHtml(p.unit)}</div>
+            <div class="text-[10px] ${confColor} font-semibold">${escapeHtml(p.confidence_label || 'Medium')} (${p.confidence_pct}%) • ${escapeHtml(p.forecast_method || 'Trend')}</div>
+          </td>
           <td class="py-3 px-3"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${p.days_until_stockout <= 2 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">~${p.days_until_stockout} days</span></td>
           <td class="py-3 px-3 text-right space-x-1">
             <button type="button" onclick="quickRestock(${p.id}, 10)" class="touch-target px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-bold">+10</button>
             <button type="button" onclick="deleteProduct(${p.id})" class="owner-only ${activeRole !== 'owner' ? 'hidden' : ''} touch-target px-2.5 py-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 font-bold">✕</button>
           </td>
-        </tr>
-      `).join('') || `<tr><td colspan="7" class="py-8 text-center text-slate-400">No products added yet.</td></tr>`;
+        </tr>`;
+      }).join('') || `<tr><td colspan="7" class="py-8 text-center text-slate-400">No products added yet.</td></tr>`;
 
       document.getElementById('inventoryCards').innerHTML = products.map(p => `
         <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2 text-xs">
@@ -1659,8 +1664,9 @@
           </div>
           <div class="grid grid-cols-2 gap-2 text-[11px] bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
             <div>In stock: <b>${p.stock_qty} ${escapeHtml(p.unit)}</b></div>
-            <div>Tomorrow: <b class="text-indigo-600">${p.predicted_tomorrow} ${escapeHtml(p.unit)}</b></div>
+            <div>Tomorrow: <b class="text-indigo-600">${p.predicted_tomorrow} ${escapeHtml(p.unit)}</b> <span class="text-[10px] text-slate-400">(${escapeHtml(p.confidence_label || '')})</span></div>
           </div>
+          <div class="text-[10px] text-slate-500">${escapeHtml(p.forecast_method || '')}</div>
           <div class="flex justify-between items-center">
             <span class="text-[11px] font-semibold">Runs out in ~${p.days_until_stockout} days</span>
             <button type="button" onclick="quickRestock(${p.id}, 10)" class="touch-target px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white font-bold">+10 Restock</button>
@@ -1962,6 +1968,34 @@
       speechRec.onend = () => { isRecording = false; document.getElementById('micBtnLabel').textContent = 'Start Speaking'; };
       speechRec.start();
     }
+    function updateVoiceMatchedItem(idx, newPid) {
+      const prod = (dashboardData?.products || []).find(p => p.id === parseInt(newPid, 10));
+      if (!prod || !parsedVoicePayload?.items?.[idx]) return;
+      parsedVoicePayload.items[idx].product_id = prod.id;
+      parsedVoicePayload.items[idx].name = prod.name;
+      parsedVoicePayload.items[idx].price = prod.price;
+      parsedVoicePayload.items[idx].needs_review = false;
+      renderVoicePreviewItems();
+    }
+    function renderVoicePreviewItems() {
+      const isBill = parsedVoicePayload.action === 'create_bill';
+      const prods = dashboardData?.products || [];
+      document.getElementById('voiceParsedItemsList').innerHTML = parsedVoicePayload.items.map((it, idx) => `
+        <div class="py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0 space-y-1">
+          <div class="flex justify-between items-center gap-2">
+            <div>
+              <b>${escapeHtml(it.name)}</b>
+              ${it.needs_review ? `<span class="ml-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Verify match (${it.match_confidence || 0}%)</span>` : ''}
+            </div>
+            <span class="font-bold text-indigo-600">${isBill ? `${it.qty} × ₹${it.price}` : `+${it.qty}`}</span>
+          </div>
+          ${it.needs_review ? `
+            <select onchange="updateVoiceMatchedItem(${idx}, this.value)" class="w-full px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 dark:bg-slate-950 text-[11px]">
+              ${prods.map(p => `<option value="${p.id}" ${p.id === it.product_id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+            </select>` : ''}
+        </div>
+      `).join('');
+    }
     async function parseVoiceTranscript() {
       const transcript = document.getElementById('voiceTranscriptInput').value.trim();
       if (!transcript) return showToast('Speak or type a command first.', 'warning');
@@ -1975,7 +2009,7 @@
         const isBill = data.action === 'create_bill';
         document.getElementById('voiceActionBadge').textContent = isBill ? '🧾 NEW BILL' : '📦 RESTOCK';
         document.getElementById('voiceMetaText').textContent = isBill ? `Customer: ${data.customer_name} • ${data.payment_mode}` : 'Restock Inventory';
-        document.getElementById('voiceParsedItemsList').innerHTML = data.items.map(it => `<div class="flex justify-between py-1"><b>${escapeHtml(it.name)}</b><span>${isBill ? `${it.qty} × ₹${it.price}` : `+${it.qty}`}</span></div>`).join('');
+        renderVoicePreviewItems();
         document.getElementById('voicePreviewCard').classList.remove('hidden');
       } catch (err) { showToast(err.message, 'error'); }
       finally { btn.disabled = false; btn.textContent = 'Understand Command →'; }
@@ -2006,6 +2040,32 @@
       r.onload = (ev) => { ocrBase64Image = ev.target.result; const img = document.getElementById('ocrImagePreview'); img.src = ocrBase64Image; img.classList.remove('hidden'); document.getElementById('runOcrBtn').disabled = false; };
       r.readAsDataURL(f);
     }
+    function updateOcrItemMatch(idx, newPid) {
+      if (!scannedOcrItems[idx]) return;
+      scannedOcrItems[idx].product_id = newPid ? parseInt(newPid, 10) : null;
+      scannedOcrItems[idx].needs_review = false;
+      renderOcrItems();
+    }
+    function renderOcrItems() {
+      const prods = dashboardData?.products || [];
+      document.getElementById('ocrItemsTable').innerHTML = scannedOcrItems.map((it, idx) => `
+        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border ${it.needs_review ? 'border-amber-300 dark:border-amber-700' : 'border-slate-200 dark:border-slate-800'} space-y-2">
+          <div class="flex justify-between items-center">
+            <div>
+              <b>${escapeHtml(it.name)}</b>
+              ${it.needs_review ? `<span class="ml-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Please verify</span>` : ''}
+              <div class="text-[11px] text-slate-500">₹${it.price} • ${it.gst_rate}% GST • ${it.product_id ? 'Matched in shop' : 'New product'}</div>
+            </div>
+            <span class="font-bold text-emerald-600">+${it.qty}</span>
+          </div>
+          ${it.needs_review ? `
+            <select onchange="updateOcrItemMatch(${idx}, this.value)" class="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white dark:bg-slate-900 text-[11px]">
+              <option value="">+ Create as New Product (${escapeHtml(it.name)})</option>
+              ${prods.map(p => `<option value="${p.id}" ${p.id === it.product_id ? 'selected' : ''}>Match: ${escapeHtml(p.name)}</option>`).join('')}
+            </select>` : ''}
+        </div>
+      `).join('');
+    }
     async function scanInvoiceWithAI() {
       const btn = document.getElementById('runOcrBtn'); btn.disabled = true; btn.textContent = 'Reading bill...';
       try {
@@ -2013,7 +2073,7 @@
         const data = await parseSafeJson(res);
         if (!res.ok) throw new Error(data.detail || 'Scan failed');
         scannedOcrItems = data.items;
-        document.getElementById('ocrItemsTable').innerHTML = scannedOcrItems.map(it => `<div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex justify-between"><div><b>${escapeHtml(it.name)}</b><div class="text-[11px] text-slate-500">₹${it.price} • ${it.gst_rate}% GST</div></div><span class="font-bold text-emerald-600">+${it.qty}</span></div>`).join('');
+        renderOcrItems();
         document.getElementById('ocrResultsBox').classList.remove('hidden');
       } catch (err) { showToast(err.message, 'error'); }
       finally { btn.disabled = false; btn.textContent = 'Read Items from Bill →'; }

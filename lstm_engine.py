@@ -25,12 +25,40 @@ class LSTMForecaster:
         self.trained_models = {}
 
     def predict_item_demand(self, product_id: int, history: list, current_stock: int) -> dict:
-        seq = [float(x) for x in history[-7:]]
-        if len(seq) < 7:
-            seq = ([seq[0] if seq else 5.0] * (7 - len(seq))) + seq
+        clean = [float(x) for x in (history or []) if x is not None and float(x) >= 0]
+        n = len(clean)
 
+        # Honest fallback to Simple Moving Average when history is too short (< 7 days)
+        if n < 7:
+            if n == 0:
+                pred_qty = 1.0
+                confidence_pct = 25.0
+                confidence_label = "Low"
+                method = "No Sales History Yet"
+            else:
+                pred_qty = round(max(1.0, float(np.mean(clean))), 1)
+                confidence_pct = round(35.0 + n * 7.5, 1)
+                confidence_label = "Low" if n < 4 else "Medium"
+                method = f"Simple Moving Average ({n}d data)"
+
+            days_left = round(current_stock / pred_qty, 1) if pred_qty > 0 else 99.0
+            recommended_reorder = max(0, int(np.ceil(pred_qty * 3)) - current_stock)
+            return {
+                "predicted_tomorrow": pred_qty,
+                "days_until_stockout": days_left,
+                "recommended_reorder": recommended_reorder,
+                "confidence_pct": confidence_pct,
+                "confidence_label": confidence_label,
+                "forecast_method": method,
+                "is_fallback": True,
+            }
+
+        seq = clean[-7:]
         arr = np.array(seq, dtype=np.float32)
         min_v, max_v = float(arr.min()), float(arr.max())
+        mean_v = float(arr.mean())
+        std_v = float(arr.std())
+        cv = (std_v / mean_v) if mean_v > 0 else 0.0
 
         if TORCH_AVAILABLE and max_v > min_v:
             norm = (arr - min_v) / (max_v - min_v)
@@ -54,9 +82,16 @@ class LSTMForecaster:
                 next_in = torch.tensor(norm[1:].reshape(1, 6, 1), dtype=torch.float32)
                 pred_norm = float(model(next_in).item())
             pred_qty = round(max(1.0, pred_norm * (max_v - min_v) + min_v), 1)
+            confidence_pct = round(max(62.0, min(94.0, 92.0 - cv * 28.0)), 1)
+            confidence_label = "High" if confidence_pct >= 80.0 else "Medium"
+            method = "7-Day Trend (PyTorch LSTM)"
+            is_fallback = False
         else:
-            weights = np.array([0.08, 0.10, 0.12, 0.14, 0.16, 0.18, 0.22])
-            pred_qty = round(max(1.0, float(np.dot(arr, weights)) * 1.05), 1)
+            pred_qty = round(max(1.0, mean_v), 1)
+            confidence_pct = 74.0 if max_v == min_v else 68.0
+            confidence_label = "Medium"
+            method = "Simple Moving Average"
+            is_fallback = True
 
         days_left = round(current_stock / pred_qty, 1) if pred_qty > 0 else 99.0
         target_3day_stock = int(np.ceil(pred_qty * 3))
@@ -66,7 +101,10 @@ class LSTMForecaster:
             "predicted_tomorrow": pred_qty,
             "days_until_stockout": days_left,
             "recommended_reorder": recommended_reorder,
-            "confidence_pct": 92.4 if TORCH_AVAILABLE else 86.0,
+            "confidence_pct": confidence_pct,
+            "confidence_label": confidence_label,
+            "forecast_method": method,
+            "is_fallback": is_fallback,
         }
 
 

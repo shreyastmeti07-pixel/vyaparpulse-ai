@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker, declarative_base, Session
 
 from lstm_engine import lstm_forecaster
 from pdf_utils import build_text_pdf
+from ai_utils import match_item_to_catalog, fallback_parse_voice_command
 
 # ==============================================================================
 # 1. DATABASE CONFIGURATION (SQLite + SQLAlchemy ORM)
@@ -778,12 +779,10 @@ def get_dashboard(owner_id: int, db: Session = Depends(get_db)):
 
     for p in products:
         history = [float(x) for x in (p.sales_history or "").split(",") if x.strip()]
-        if len(history) < 7:
-            history = ([5.0] * (7 - len(history))) + history
 
         forecast = lstm_forecaster.predict_item_demand(
             product_id=p.id,
-            history=history[-7:],
+            history=history[-14:],
             current_stock=p.stock_qty,
         )
 
@@ -818,6 +817,9 @@ def get_dashboard(owner_id: int, db: Session = Depends(get_db)):
             "days_until_stockout": forecast["days_until_stockout"],
             "recommended_reorder": forecast["recommended_reorder"],
             "confidence_pct": forecast["confidence_pct"],
+            "confidence_label": forecast["confidence_label"],
+            "forecast_method": forecast["forecast_method"],
+            "is_fallback": forecast["is_fallback"],
             "status": "Critical / Low" if is_low else "Healthy",
         })
 
@@ -887,7 +889,7 @@ def add_product(payload: ProductCreate, db: Session = Depends(get_db)):
         expiry_date=payload.expiry_date.strip(),
         stock_qty=payload.stock_qty,
         reorder_level=payload.reorder_level,
-        sales_history="4,5,6,5,7,6,7",
+        sales_history="",
     )
     db.add(product)
     db.commit()
@@ -1517,7 +1519,7 @@ def export_gst_pdf(owner_id: int, db: Session = Depends(get_db), _: None = Depen
 
 
 # ==============================================================================
-# 12. VOICE COMMAND PARSER (English + Hindi + Hinglish)
+# 12. VOICE COMMAND PARSER (English + Hindi + Hinglish + Fuzzy Match)
 # ==============================================================================
 @app.post("/api/voice/parse")
 def parse_voice_command(payload: VoiceParseRequest, db: Session = Depends(get_db)):
@@ -1538,81 +1540,93 @@ def parse_voice_command(payload: VoiceParseRequest, db: Session = Depends(get_db
     ])
 
     api_key = os.getenv("GROQ_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured on server.")
+    prod_map = {p.id: p for p in products}
 
-    system_prompt = (
-        "You are an Indian retail POS & inventory voice parser. Commands may be in English, Hindi, or Hinglish "
-        "(e.g., 'Ramesh ko 2 packet atta aur 1 tata salt ka bill banao udhaar pe', '10 surf excel stock mein add karo'). "
-        "Given a spoken command and the shop's product catalog, return ONLY valid JSON with this exact schema:\n"
-        '{"action": "create_bill" or "restock", "customer_name": "Walk-in Customer", "payment_mode": "UPI" or "Cash" or "Card" or "Udhaar", '
-        '"items": [{"product_id": int, "name": str, "qty": int, "price": float, "gst_rate": float}]}\n'
-        "Rules:\n"
-        "- If the user says restock, add stock, purchase, stock mein daalo, or received inventory, set action='restock'.\n"
-        "- Otherwise (bill, sell, order, invoice, bill banao, customer bought), set action='create_bill'.\n"
-        "- If user says udhaar/khata/credit, set payment_mode='Udhaar'.\n"
-        "- Match spoken item names to the closest product_id in the catalog. Convert Hindi number words (ek=1, do=2, teen=3, char=4, paanch=5, das=10) to integers. Default qty=1 if omitted.\n"
-        f"Catalog:\n{catalog_json}"
-    )
-
-    try:
-        resp = requests.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": "openai/gpt-oss-120b",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": payload.transcript},
-                ],
-                "response_format": {"type": "json_object"},
-                "temperature": 0.1,
-                "max_tokens": 500,
-            },
-            timeout=15,
+    if api_key:
+        system_prompt = (
+            "You are an Indian retail POS & inventory voice parser. Commands may be in English, Hindi, or Hinglish "
+            "(e.g., 'Ramesh ko 2 packet atta aur 1 tata salt ka bill banao udhaar pe', '10 surf excel stock mein add karo'). "
+            "Given a spoken command and the shop's product catalog, return ONLY valid JSON with this exact schema:\n"
+            '{"action": "create_bill" or "restock", "customer_name": "Walk-in Customer", "payment_mode": "UPI" or "Cash" or "Card" or "Udhaar", '
+            '"items": [{"product_id": int or null, "spoken_name": str, "name": str, "qty": int}]}\n'
+            "Rules:\n"
+            "- If the user says restock, add stock, purchase, stock mein daalo, or received inventory, set action='restock'.\n"
+            "- Otherwise (bill, sell, order, invoice, bill banao, customer bought), set action='create_bill'.\n"
+            "- If user says udhaar/khata/credit, set payment_mode='Udhaar'.\n"
+            "- Match spoken item names to the closest product_id in the catalog. Convert Hindi number words (ek=1, do=2, teen=3, char=4, paanch=5, das=10) to integers. Default qty=1 if omitted.\n"
+            f"Catalog:\n{catalog_json}"
         )
-        if resp.status_code != 200:
-            raise HTTPException(status_code=502, detail=f"Groq Voice Parser Error: {resp.text}")
 
-        parsed = json.loads(resp.json()["choices"][0]["message"]["content"])
-        prod_map = {p.id: p for p in products}
-        clean_items = []
-        for item in parsed.get("items", []):
-            pid = int(item.get("product_id", 0))
-            if pid in prod_map:
-                p = prod_map[pid]
-                qty = max(1, int(item.get("qty", 1)))
-                clean_items.append({
-                    "product_id": p.id,
-                    "name": p.name,
-                    "unit": p.unit,
-                    "qty": qty,
-                    "price": p.price,
-                    "gst_rate": p.gst_rate,
-                    "stock_qty": p.stock_qty,
-                })
+        try:
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "openai/gpt-oss-120b",
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": payload.transcript},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.1,
+                    "max_tokens": 500,
+                },
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                parsed = json.loads(resp.json()["choices"][0]["message"]["content"])
+                clean_items = []
+                for item in parsed.get("items", []):
+                    spoken = item.get("spoken_name") or item.get("name") or ""
+                    pid = item.get("product_id")
+                    fuzzy = match_item_to_catalog(spoken, products)
+                    p = prod_map.get(int(pid)) if pid and str(pid).isdigit() and int(pid) in prod_map else fuzzy["product"]
+                    if not p and fuzzy["candidates"]:
+                        p = prod_map.get(fuzzy["candidates"][0]["product_id"])
+                    if p:
+                        qty = max(1, int(item.get("qty", 1)))
+                        conf = fuzzy["confidence"] if spoken else 90.0
+                        clean_items.append({
+                            "product_id": p.id,
+                            "name": p.name,
+                            "spoken_name": spoken,
+                            "unit": p.unit,
+                            "qty": qty,
+                            "price": p.price,
+                            "gst_rate": p.gst_rate,
+                            "stock_qty": p.stock_qty,
+                            "match_confidence": conf,
+                            "needs_review": conf < 75.0,
+                            "candidates": fuzzy["candidates"],
+                        })
+                if clean_items:
+                    pm = parsed.get("payment_mode")
+                    return {
+                        "action": parsed.get("action", "create_bill"),
+                        "customer_name": parsed.get("customer_name") or "Walk-in Customer",
+                        "payment_mode": pm if pm in ["UPI", "Cash", "Card", "Udhaar"] else "UPI",
+                        "items": clean_items,
+                        "needs_review": any(it["needs_review"] for it in clean_items),
+                    }
+        except Exception as e:
+            print("Groq Voice fallback:", e)
 
-        if not clean_items:
-            raise HTTPException(status_code=400, detail="Could not match any shop items in that voice command. Try mentioning the item name clearly.")
-
-        pm = parsed.get("payment_mode")
-        return {
-            "action": parsed.get("action", "create_bill"),
-            "customer_name": parsed.get("customer_name") or "Walk-in Customer",
-            "payment_mode": pm if pm in ["UPI", "Cash", "Card", "Udhaar"] else "UPI",
-            "items": clean_items,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Voice parse failed: {str(e)}")
+    # Local Hinglish/English fuzzy parser fallback
+    fb = fallback_parse_voice_command(payload.transcript, products)
+    if not fb["items"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not match any shop items in that voice command. Try mentioning the item name clearly.",
+        )
+    fb["needs_review"] = any(it["needs_review"] for it in fb["items"])
+    return fb
 
 
 # ==============================================================================
-# 13. AI SUPPLIER BILL / INVOICE OCR SCANNER (Groq Vision OCR)
+# 13. AI SUPPLIER BILL / INVOICE OCR SCANNER (Groq Vision OCR + Fuzzy Match)
 # ==============================================================================
 @app.post("/api/ocr/scan-invoice")
 def scan_supplier_invoice(payload: OCRScanRequest, db: Session = Depends(get_db)):
@@ -1663,7 +1677,33 @@ def scan_supplier_invoice(payload: OCRScanRequest, db: Session = Depends(get_db)
         if not extracted:
             raise HTTPException(status_code=400, detail="No readable product lines found in the uploaded bill image.")
 
-        return {"status": "scanned", "items": extracted}
+        prod_map = {p.id: p for p in products}
+        enriched = []
+        for it in extracted:
+            fuzzy = match_item_to_catalog(it.get("name", ""), products)
+            pid = it.get("product_id")
+            if pid and str(pid).isdigit() and int(pid) in prod_map:
+                matched_id = int(pid)
+                conf = max(fuzzy["confidence"], 80.0)
+                needs_rev = conf < 75.0
+            elif fuzzy["product"]:
+                matched_id = fuzzy["product"].id
+                conf = fuzzy["confidence"]
+                needs_rev = fuzzy["needs_review"]
+            else:
+                matched_id = None
+                conf = fuzzy["confidence"]
+                needs_rev = True
+
+            enriched.append({
+                **it,
+                "product_id": matched_id,
+                "match_confidence": conf,
+                "needs_review": needs_rev,
+                "candidates": fuzzy["candidates"],
+            })
+
+        return {"status": "scanned", "items": enriched}
     except HTTPException:
         raise
     except Exception as e:
@@ -1719,7 +1759,7 @@ def apply_scanned_inventory(payload: OCRApplyRequest, db: Session = Depends(get_
                 expiry_date=item.expiry_date.strip(),
                 stock_qty=qty,
                 reorder_level=10,
-                sales_history="4,5,5,6,6,7,6",
+                sales_history="",
             ))
             created_count += 1
 
@@ -1750,27 +1790,56 @@ def apply_scanned_inventory(payload: OCRApplyRequest, db: Session = Depends(get_
 
 
 # ==============================================================================
-# 14. HYBRID LLM + PYTORCH LSTM COPILOT ENDPOINT
+# 14. HYBRID LLM + PYTORCH LSTM COPILOT ENDPOINT (Multilingual + Actionable)
 # ==============================================================================
+LANG_NAME_MAP = {
+    "en": "English",
+    "hi": "Hindi (Devanagari script or clear Hinglish)",
+    "kn": "Kannada",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "mr": "Marathi",
+}
+
+
+def _best_supplier_for_product(product: dict, suppliers: list[Supplier]) -> Optional[Supplier]:
+    if not suppliers:
+        return None
+    cat = (product.get("category") or "").lower()
+    for s in suppliers:
+        if any(tok in (s.category or "").lower() for tok in cat.split() if len(tok) > 2):
+            return s
+    return suppliers[0]
+
+
 @app.post("/api/ai/chat")
 def ask_shop_llm(payload: AIChatRequest, db: Session = Depends(get_db)):
     dash = get_dashboard(payload.owner_id, db)
     owner = dash["owner"]
     kpis = dash["kpis"]
     products = dash["products"]
+    suppliers = db.query(Supplier).filter(Supplier.owner_id == payload.owner_id).all()
+
+    lang_code = (payload.language or "en").lower()
+    lang_name = LANG_NAME_MAP.get(lang_code, "English")
 
     item_lines = "\n".join(
         f"- {p['name']} ({p['category']}): Stock={p['stock_qty']} {p['unit']}, Price=₹{p['price']}, "
-        f"GST={p['gst_rate']}%, Tomorrow Demand={p['predicted_tomorrow']} {p['unit']}, "
-        f"Days Left={p['days_until_stockout']}d, Reorder Rec=+{p['recommended_reorder']} {p['unit']}"
+        f"Tomorrow Demand={p['predicted_tomorrow']} {p['unit']} (Confidence: {p['confidence_label']} {p['confidence_pct']}% via {p['forecast_method']}), "
+        f"Runs out in ~{p['days_until_stockout']}d, Suggested Reorder=+{p['recommended_reorder']} {p['unit']}"
         for p in products
     )
+    supplier_lines = "\n".join(
+        f"- {s.name} (Category: {s.category}, Mobile: {s.mobile or 'N/A'})" for s in suppliers
+    ) or "- No suppliers saved yet"
 
     shop_context = (
         f"Shop Name: {owner['business_name']} ({owner['business_type']})\n"
-        f"Total Revenue: ₹{kpis['total_revenue']} across {kpis['invoice_count']} GST bills | "
-        f"Inventory Value: ₹{kpis['inventory_value']} | Low Stock Alerts: {kpis['stockout_warnings']}\n"
-        f"Live Inventory & Forecast Matrix:\n{item_lines}"
+        f"Total Sales: ₹{kpis['total_revenue']} across {kpis['invoice_count']} bills | "
+        f"Stock Value: ₹{kpis['inventory_value']} | Low Stock Alerts: {kpis['stockout_warnings']} | "
+        f"Udhaar Receivable: ₹{kpis['khata_receivable']} | Supplier Payable: ₹{kpis['supplier_payable']}\n"
+        f"Suppliers:\n{supplier_lines}\n"
+        f"Live Inventory & Forecast:\n{item_lines}"
     )
 
     api_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -1788,36 +1857,49 @@ def ask_shop_llm(payload: AIChatRequest, db: Session = Depends(get_db)):
                         {
                             "role": "system",
                             "content": (
-                                "You are VyaparPlus Pro Shop Assistant for Indian shop owners and workers. "
-                                "Answer in simple, practical bullet points using ₹ (INR) and the live shop data below.\n\n"
+                                f"You are VyaparPlus Pro Shop Assistant for Indian shopkeepers. Answer ONLY in {lang_name}. "
+                                "Be practical and concrete: state exact items to reorder, how many units to order, and which supplier from the supplier list to call. "
+                                "Use ₹ (INR) and clear bullet points based on the live shop data below.\n\n"
                                 + shop_context
                             ),
                         },
                         {"role": "user", "content": payload.message},
                     ],
                     "temperature": 0.4,
-                    "max_tokens": 400,
+                    "max_tokens": 450,
                 },
                 timeout=15,
             )
             if resp.status_code == 200:
                 reply = resp.json()["choices"][0]["message"]["content"].strip()
-                return {"reply": reply, "engine": "Groq LLM + Demand Forecast"}
+                return {"reply": reply, "engine": f"Groq Assistant ({lang_name})"}
         except Exception as e:
             print("Groq Exception:", e)
 
     low_items = [p for p in products if p["status"] != "Healthy"]
-    low_summary = (
-        "\n".join(
-            f"• {p['name']}: {p['stock_qty']} {p['unit']} left (~{p['days_until_stockout']} days). "
-            f"Expected tomorrow demand: {p['predicted_tomorrow']} {p['unit']} — reorder +{p['recommended_reorder']} {p['unit']}."
-            for p in low_items
-        )
-        if low_items
-        else "• All items currently have healthy stock levels."
+    action_lines = []
+    for p in low_items:
+        sup = _best_supplier_for_product(p, suppliers)
+        sup_txt = f" — Supplier: {sup.name} ({sup.mobile})" if sup else ""
+        qty_rec = max(5, p["recommended_reorder"])
+        if lang_code == "hi":
+            action_lines.append(
+                f"• {p['name']}: केवल {p['stock_qty']} {p['unit']} बचा है (~{p['days_until_stockout']} दिन)। "
+                f"+{qty_rec} {p['unit']} ऑर्डर करें{sup_txt}।"
+            )
+        else:
+            action_lines.append(
+                f"• {p['name']}: {p['stock_qty']} {p['unit']} left (~{p['days_until_stockout']} days). "
+                f"Reorder +{qty_rec} {p['unit']}{sup_txt}."
+            )
+
+    if not action_lines:
+        msg_ok = "• अभी सभी सामान का स्टॉक सही मात्रा में है।" if lang_code == "hi" else "• All items currently have healthy stock levels."
+        action_lines.append(msg_ok)
+
+    header = (
+        f"{owner['business_name']} की रिपोर्ट (कुल बिक्री: ₹{kpis['total_revenue']}):"
+        if lang_code == "hi"
+        else f"Action plan for {owner['business_name']} (Sales: ₹{kpis['total_revenue']}):"
     )
-    fallback_reply = (
-        f"Live summary for {owner['business_name']} (Sales: ₹{kpis['total_revenue']}):\n\n"
-        f"{low_summary}"
-    )
-    return {"reply": fallback_reply, "engine": "Local Shop Assistant"}
+    return {"reply": header + "\n\n" + "\n".join(action_lines), "engine": f"Local Shop Assistant ({lang_name})"}
